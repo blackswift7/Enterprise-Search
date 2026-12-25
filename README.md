@@ -328,6 +328,36 @@ Both runs correctly answered `qst_0011` with the certification validity of 18 mo
 
 The previously observed `qst_0421` is a separate regression control. On the same intact one-document index, the original verified path cited “120 seconds,” while completeness checking yielded “120 seconds (was 180s).” Removing the previous duration while retaining the current value and change wording yielded a null answer and zero citations. All 20 automated tests passed. The mode remains opt-in.
 
+## Targeted evidence for time comparisons
+
+The optional `--time-evidence` flag requires `--check-completeness`. For supported tier wait times, storage retention layers, and explicit region comparisons, [the targeted retriever](time_evidence.py) searches the whole question and each named slot. It binds a duration to its label in the source text and collects the spans from one document after checking case context. The structured path verifies exact offsets in SQLite. It uses direct pattern matches instead of asking the second model to extract those values. Other questions continue through the existing reader pipeline. Missing slots or conflicting complete matches cause abstention. The retention result includes the supporting statement so conditions such as “if pinned” remain visible.
+
+### Official time-evidence evaluation
+
+[The sampler](time_evidence_sample.py) excludes every earlier answer sample and uses the same four-source release index. Thirteen unused official questions were selected by time-related wording and reference coverage. Nine have all labeled references in the index, including one explicitly supported regional comparison. Four have only part of their labeled references. Both commands keep the same parameters for the ordinary reader path.
+
+```powershell
+uv run --python 3.13 --with fastembed==0.7.4 --with faiss-cpu==1.12.0 time_evidence_sample.py
+uv run --python 3.13 --with fastembed==0.7.4 --with faiss-cpu==1.12.0 answer_search.py evaluate data/evidence-release.sqlite data/time-evidence-holdout.jsonl --verify-evidence --check-completeness
+uv run --python 3.13 --with fastembed==0.7.4 --with faiss-cpu==1.12.0 answer_search.py evaluate data/evidence-release.sqlite data/time-evidence-holdout.jsonl --verify-evidence --check-completeness --time-evidence
+```
+
+| Evaluation | Prior pipeline | Targeted time evidence |
+| --- | ---: | ---: |
+| Complete, correct on 13 unused official questions | 0 | 0 |
+| Abstentions on four questions with some references missing | 4 / 4 | 4 / 4 |
+| Complete, correct on two previously failed official development cases | 0 / 2 | 2 / 2 |
+
+The new North America versus Europe/Asia-Pacific question (`qst_0221`) still abstained. The source labels the relevant row US and EMEA/APAC. It separately lists different times for laptop procurement, so simple label substitution could select the wrong operation. No regional alias expansion was added.
+
+The two development gains were `qst_0068` (5 ms for Hosted and 10 ms for Dedicated) and `qst_0040` (30 seconds in memory, seven days in the indexed store, and 90 days in cold archive when pinned). The latter includes the archive condition. We checked all five citations against the cited passages and the official answers. These cases informed the matching rules, so their gains are regression results.
+
+In two separate one-document controls, the intact evidence returned complete answers. Removing only the Hosted value or only the 90-day archive value led to a null answer and zero citations, while the other requested values remained indexed. All 24 automated tests passed. Keep the mode opt-in given the zero improvement on the fresh sample.
+
+## Project handoff
+
+The project is validating retrieval and cited-answer quality. A shared API, browser demo, deployment, and concurrent end-to-end performance measurements are still pending. [The copy-ready Claude prompt](CLAUDE_HANDOFF.md) covers the current architecture, evaluation splits, remaining implementation, deployment checks, and portfolio deliverables.
+
 ## Next evaluation cycle
 
 Repeat on mixed sources with broader reference coverage and an untouched evaluation split. Include conflicting-evidence questions and expand factuality review beyond the single-span baseline. Measure end-to-end P95/P99 under concurrent traffic after deploying a demo.
