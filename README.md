@@ -65,6 +65,16 @@ foreach ($mode in 'lexical', 'semantic', 'hybrid') {
 }
 ```
 
+| Mode | Document recall | Document precision | MAP | P95 (ms) | P99 (ms) |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Lexical | 94.11% | 35.95% | 77.34% | 3.12 | 3.40 |
+| Semantic | 74.50% | 31.75% | 62.83% | 27.88 | 28.44 |
+| Hybrid | 85.50% | 36.59% | 66.56% | 29.75 | 33.20 |
+
+Hybrid improved over semantic search by 11.00 percentage points of recall and 3.73 points of MAP. Compared with lexical search, hybrid improved precision by 0.64 points and lost 8.61 points of recall and 10.78 points of MAP. Keep lexical as the quality baseline. The tiny, reference-enriched corpus may favor methods that match identifiers and exact terminology. The comparison does not establish how the retrievers rank on diverse sources or paraphrased questions.
+
+The three evaluation commands ran sequentially with four threads and a warm-up query per mode. With 20 measurements, P99 is the slowest observed request. The pilot only measures local retrieval. Next, inspect separate results for exact identifiers and paraphrases, and test weighted fusion on development questions before checking it on an untouched evaluation set.
+
 ## Next evaluation cycle
 
 Repeat on mixed sources with broader reference coverage. Hold the retrieval method fixed when comparing chunkers and hold the chunker fixed when comparing search modes. Compare both quality and index size before changing the default. Then evaluate reranking, which uses a second model to score each question and passage together. Verify source IDs against returned evidence and measure whether cited text supports each answer claim. Include unanswerable and conflicting-evidence questions in the factuality evaluation. Measure end-to-end P95/P99 under concurrent traffic after deploying a demo.
