@@ -243,6 +243,33 @@ Reference coverage is a retrieval diagnostic. The benchmark labels references pe
 
 For a separate incomplete-evidence check, we reused official question `qst_0469` from the earlier experiment. Expanded retrieval answered both parts on the intact four-source index. We copied the database and removed just the short-term lunchtime limit from the reference passage, retaining the daytime range. Expanded retrieval then returned a null answer and zero citations. This demonstrates abstention in that case, while the unrelated-incident error shows that a valid citation and reader margin can still admit an unsupported answer. All 13 automated tests passed.
 
+## Checking answers against the cited case
+
+The optional `--verify-evidence` mode checks each answer part before it can enter the final response. [The verifier](answer_verifier.py) checks explicit ticket IDs, ISO dates, and quoted terms against the cited title and passage. It also checks overlap with descriptive terms from the question. For supported approval wording it distinguishes an individual approver from a joint approval and checks that the risk qualifier refers to the same kind of target near the excerpt.
+
+The primary reader proposes excerpts with a margin of at least 1.0 at default settings. Up to four case-matching excerpts are read again by a separately trained [RoBERTa Large SQuAD2 model](https://huggingface.co/onnx-community/roberta-large-squad2-ONNX), pinned to `a398f00`. The second reader sees the part question and the same passage. It must independently select the same text and pass the normal 5.0 margin. If any required part has no accepted excerpt, the system returns a null answer and zero citations. These checks are an additional signal of support. Both readers can still share biases, and wording differences can make the context check reject valid evidence.
+
+### Official verification holdout
+
+[The sampler](verification_sample.py) selects eight multipart and eight single-part official questions whose labeled reference documents are present in the 29,532-document release index. It excludes questions used by the earlier answer experiments and fixes the selection by question ID hash before inference. Both configurations use the same question plans and baseline BM25 retrieval. The baseline uses the original primary-reader threshold.
+
+```powershell
+uv run --python 3.13 verification_sample.py
+uv run --python 3.13 --with fastembed==0.7.4 --with faiss-cpu==1.12.0 answer_search.py evaluate data/evidence-release.sqlite data/verification-holdout.jsonl
+uv run --python 3.13 --with fastembed==0.7.4 --with faiss-cpu==1.12.0 answer_search.py evaluate data/evidence-release.sqlite data/verification-holdout.jsonl --verify-evidence
+```
+
+| Outcome on 16 official questions | Previous pipeline | Initial verifier | Verifier after approval-scope refinement |
+| --- | ---: | ---: | ---: |
+| Complete, correct multipart answers | 0 / 8 | 1 / 8 | 1 / 8 |
+| Complete, correct single-part answers | 0 / 8 | 0 / 8 | 0 / 8 |
+| Incorrect emitted answers | 1 | 1 | 0 |
+| Abstentions | 15 | 14 | 15 |
+
+Both verifier versions answered `qst_0318` completely. The job started at `2026-03-09T02:18:22Z` and the rollout was scheduled for `2026-03-17`. We checked both facts against the official answer and verified that the two excerpts come from passages 1 and 6 of the reference Jira ticket. In `qst_0021`, the initial verifier still accepted the wrong deadline from another approval policy. We refined the approval-scope check after inspecting this result, then reran the same 16 questions. The final zero-error count is a development result on that sample. The improvement of one complete answer was already present before that refinement.
+
+The verifier also rejected the previous false answer for `qst_0083` with expanded retrieval enabled. For an evidence-removal control, we built two small, identical nine-document indexes around the candidates for `qst_0318`. The intact index returned both correct dates. In the altered index, we removed the rollout date from the reference document and retained the start timestamp. The response was null and carried zero citations. All 17 automated tests passed. Verification remains opt-in while its coverage and behavior on larger independent samples are evaluated.
+
 ## Next evaluation cycle
 
 Repeat on mixed sources with broader reference coverage and an untouched evaluation split. Include conflicting-evidence questions and expand factuality review beyond the single-span baseline. Measure end-to-end P95/P99 under concurrent traffic after deploying a demo.
