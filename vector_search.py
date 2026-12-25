@@ -162,7 +162,7 @@ def main():
     parser.add_argument("command", choices=("build", "search", "evaluate"))
     parser.add_argument("database", type=Path)
     parser.add_argument("input", nargs="?")
-    parser.add_argument("--mode", choices=("lexical", "semantic", "hybrid"), default="hybrid")
+    parser.add_argument("--mode", choices=("lexical", "semantic", "hybrid"), default="lexical")
     parser.add_argument("--threads", type=int, default=2)
     args = parser.parse_args()
     if args.threads < 1:
