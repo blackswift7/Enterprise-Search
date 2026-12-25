@@ -270,6 +270,37 @@ Both verifier versions answered `qst_0318` completely. The job started at `2026-
 
 The verifier also rejected the previous false answer for `qst_0083` with expanded retrieval enabled. For an evidence-removal control, we built two small, identical nine-document indexes around the candidates for `qst_0318`. The intact index returned both correct dates. In the altered index, we removed the rollout date from the reference document and retained the start timestamp. The response was null and carried zero citations. All 17 automated tests passed. Verification remains opt-in while its coverage and behavior on larger independent samples are evaluated.
 
+### Independent 40-question validation
+
+[The validation sampler](verifier_validation_sample.py) excludes questions seen by the earlier answer experiments. It locks selection by question ID hash before inference on the same four-source, 29,532-document index. The rules, model revisions, confidence margins and lexical retrieval settings are fixed across this run.
+
+- **32 questions with all distinct references indexed.** Four automatic multipart plans, eight conflict or completeness cases, eight semantic questions, and twelve Basic questions.
+- **Eight questions with partial reference coverage.** Four multipart questions and four conflict or completeness questions have at least one labeled document missing from the index. Missing a labeled reference does not by itself prove that the answer is unsupported, so these questions are reported separately and any emitted answer is checked against the reference facts. Controlled removal tests below give a stronger check that a required fact was missing.
+
+```powershell
+uv run --python 3.13 verifier_validation_sample.py
+uv run --python 3.13 --with fastembed==0.7.4 --with faiss-cpu==1.12.0 answer_search.py evaluate data/evidence-release.sqlite data/verifier-validation.jsonl
+uv run --python 3.13 --with fastembed==0.7.4 --with faiss-cpu==1.12.0 answer_search.py evaluate data/evidence-release.sqlite data/verifier-validation.jsonl --verify-evidence
+```
+
+We judge a response as complete only when it contains every fact required by the official answer and its citations support those facts in the correct case. A quote from the correct document can still omit a required condition or an item in a list.
+
+| Outcome | Previous pipeline | Second reader |
+| --- | ---: | ---: |
+| Complete, correct answers | 0 / 40 | 0 / 40 |
+| Supported but incomplete answers | 1 | 1 |
+| Unsupported emitted answers | 1 | 0 |
+| Abstentions on the eight questions with partial reference coverage | 7 / 8 | 8 / 8 |
+| Total abstentions | 38 | 39 |
+
+Both pipelines correctly cited the current 120-second default in the 2025 warm-pool handoff runbook (`qst_0421`). The output omitted the older 180-second default required by the official rubric. For `qst_0434`, the previous pipeline quoted “Fintech” from one company story. One story establishes its own industry but does not support a comparison across all published stories. The second reader withheld the unsupported answer. Neither pipeline met the complete-answer rubric on any of the 40 questions.
+
+We also repeated previously seen challenge cases separately. A three-document index contained the similar invoice and access-policy cases and excluded the designated references for `qst_0083` and `qst_0021`. With expanded retrieval in both arms, the unverified pipeline answered both incorrectly and the verified pipeline abstained on both. In the nine-document `qst_0318` control, the second reader accepted both correct dates on the intact index and withheld the whole answer with zero citations after removing only the rollout date from the reference document. These controls are not part of the 40-question sample. All 17 automated tests passed.
+
+Warm local P50 was 3.07 seconds without verification and 3.18 seconds with it. P95 was 4.66 and 4.48 seconds, respectively. P99 was the single slowest request in each 40-request run at 5.27 and 6.26 seconds. These timings describe this run and do not establish a general latency difference.
+
+Keep the second reader opt-in. The independent sample shows fewer unsupported answers, with zero gain in complete answers. The strict completion failure on `qst_0421` also shows that agreement on an excerpt does not check whether the response covered every required fact.
+
 ## Next evaluation cycle
 
 Repeat on mixed sources with broader reference coverage and an untouched evaluation split. Include conflicting-evidence questions and expand factuality review beyond the single-span baseline. Measure end-to-end P95/P99 under concurrent traffic after deploying a demo.
