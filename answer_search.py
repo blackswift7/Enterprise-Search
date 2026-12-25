@@ -12,6 +12,7 @@ import onnxruntime as ort
 from huggingface_hub import snapshot_download
 from tokenizers import Tokenizer
 
+from evidence_search import expanded_evidence
 from question_planner import plan_question
 from vector_search import latency, open_db, retrieve
 
@@ -92,10 +93,11 @@ def cited_answer(hit, start, end):
     return {"status": "answered", "answer": quote, "citations": [citation]}
 
 
-def answer_question(db, reader, question, margin):
+def answer_question(db, reader, question, margin, *, evidence="baseline"):
     if not question.strip():
         return dict(NO_ANSWER)
-    hits = retrieve(db, None, None, question, "lexical")
+    hits = (expanded_evidence(db, question) if evidence == "expanded"
+            else retrieve(db, None, None, question, "lexical"))
     for hit, score, start, end in sorted(reader.candidates(question, hits), key=lambda row: -row[1]):
         if score < margin:
             break
@@ -121,7 +123,7 @@ def verify_citation(db, result):
                 and row[2][start:end] == source["quote"] == result["answer"])
 
 
-def answer_request(db, reader, question, margin, parts=None, *, automatic=True):
+def answer_request(db, reader, question, margin, parts=None, *, automatic=True, evidence="baseline"):
     """Return all required answers with citations, or withhold the whole response."""
     if parts is None:
         clauses = (plan_question(question) if automatic
@@ -131,7 +133,7 @@ def answer_request(db, reader, question, margin, parts=None, *, automatic=True):
         if len(clauses) == 1:
             if not automatic and DEPENDENT_PART.search(question):
                 return dict(NO_ANSWER)
-            result = answer_question(db, reader, question, margin)
+            result = answer_question(db, reader, question, margin, evidence=evidence)
             return result if verify_citation(db, result) else dict(NO_ANSWER)
         parts = clauses
     if (not isinstance(parts, list) or not 2 <= len(parts) <= MAX_PARTS
@@ -143,7 +145,7 @@ def answer_request(db, reader, question, margin, parts=None, *, automatic=True):
     answered_parts = []
     citations = []
     for part in parts:
-        result = answer_question(db, reader, part.strip(), margin)
+        result = answer_question(db, reader, part.strip(), margin, evidence=evidence)
         if result["status"] != "answered" or not verify_citation(db, result):
             return dict(NO_ANSWER)
         citations.extend(result["citations"])
@@ -154,7 +156,8 @@ def answer_request(db, reader, question, margin, parts=None, *, automatic=True):
     return {"status": "answered", "answer": answer, "parts": answered_parts, "citations": citations}
 
 
-def evaluate(db, reader, path, margin, *, single_span_baseline=False, manual_plan_only=False):
+def evaluate(db, reader, path, margin, *, single_span_baseline=False, manual_plan_only=False,
+             evidence="baseline"):
     with path.open(encoding="utf-8") as file:
         questions = [json.loads(line) for line in file if line.strip()]
     if not questions:
@@ -164,7 +167,7 @@ def evaluate(db, reader, path, margin, *, single_span_baseline=False, manual_pla
             result = answer_question(db, reader, row["question"], margin)
             return result if verify_citation(db, result) else dict(NO_ANSWER)
         return answer_request(db, reader, row["question"], margin, row.get("parts"),
-                              automatic=not manual_plan_only)
+                              automatic=not manual_plan_only, evidence=evidence)
 
     run(questions[0])
     details, times = [], []
@@ -196,6 +199,7 @@ def evaluate(db, reader, path, margin, *, single_span_baseline=False, manual_pla
     return {
         "margin": margin, "single_span_baseline": single_span_baseline,
         "manual_plan_only": manual_plan_only,
+        "evidence": "baseline" if single_span_baseline else evidence,
         "questions": len(details), "answerMs": latency(times),
         "answered": sum(row["status"] == "answered" for row in details),
         "all_citations_verified": all(row["citation_verified"] for row in details),
@@ -215,6 +219,8 @@ def main():
                         help="Evaluate the original one-span pipeline without a part plan")
     parser.add_argument("--manual-plan-only", action="store_true",
                         help="Evaluate the previous pipeline without automatic decomposition")
+    parser.add_argument("--evidence", choices=("baseline", "expanded"),
+                        help="Use the original BM25 window or expanded evidence retrieval")
     args = parser.parse_args()
     if args.threads < 1:
         parser.error("--threads must be positive")
@@ -226,14 +232,15 @@ def main():
         parser.error("Baseline flags apply only to evaluate")
     if args.single_span_baseline and args.manual_plan_only:
         parser.error("Choose one baseline")
+    evidence = args.evidence or ("baseline" if args.manual_plan_only or args.single_span_baseline else "expanded")
     reader = EvidenceReader(args.threads)
     with closing(open_db(args.database)) as db:
         if args.command == "answer":
-            result = answer_request(db, reader, args.input, args.min_margin, args.part)
+            result = answer_request(db, reader, args.input, args.min_margin, args.part, evidence=evidence)
         else:
             result = evaluate(db, reader, Path(args.input), args.min_margin,
                               single_span_baseline=args.single_span_baseline,
-                              manual_plan_only=args.manual_plan_only)
+                              manual_plan_only=args.manual_plan_only, evidence=evidence)
     print(json.dumps(result, indent=2))
 
 
