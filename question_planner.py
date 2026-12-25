@@ -23,6 +23,9 @@ NOUN_PAIR = re.compile(
 THRESHOLD_DURATION = re.compile(r"^how long (?:does|must) it (?:need to be |be )?sustained$", re.IGNORECASE)
 THRESHOLD = re.compile(r"^what\s+(.+?threshold)\s+triggers?\s+([^,]+?)(?:\s+based on .+)?$", re.IGNORECASE)
 LOCATION = re.compile(r"\b(in the [^?,]+?)\s+(?:during|at)\b", re.IGNORECASE)
+MEASURE_RANGE = re.compile(r"^what\s+([\w-]+(?:\s+[\w-]+){0,2})\s+range\b", re.IGNORECASE)
+IMPLICIT_LIMIT = re.compile(r"^(what\s+(?:short-term\s+)?(?:maximum|minimum))\s+(?=is\b)",
+                            re.IGNORECASE)
 NESTED_REQUIREMENT = re.compile(
     r"\b(?:and whether|and target ship date|and target quarters|what details|"
     r"follow-up steps|mitigation \+|and maximum|and max)\b", re.IGNORECASE,
@@ -68,6 +71,8 @@ def plan_question(question):
                 clause = f"How long must the {threshold_name} be exceeded to trigger {event}?"
             elif REFERENT.search(clause):
                 return None
+            elif (measure := MEASURE_RANGE.match(clauses[0])) and (limit := IMPLICIT_LIMIT.match(clause)):
+                clause = f"{limit[1]} {measure[1]} level {clause[limit.end():]}"
             parts.append(as_question(continuation_scope + clause))
         if any(OPEN_LIST.search(part) or NESTED_REQUIREMENT.search(part) for part in parts):
             return None
