@@ -2,7 +2,7 @@ import sqlite3
 import unittest
 from unittest.mock import patch
 
-from answer_search import answer_question, verify_citation
+from answer_search import answer_question, answer_request, verify_citation
 
 
 class FakeReader:
@@ -54,6 +54,34 @@ class CitationTests(unittest.TestCase):
     def test_blank_question_abstains(self):
         result = self.answer([(self.hit, 9.0, 0, 10)], question="  ")
         self.assertEqual(result["status"], "insufficient_evidence")
+
+    def test_multiple_parts_have_distinct_verified_citations(self):
+        second = dict(doc_id="handbook", title="Regression Handbook", source_type="wiki",
+                      ordinal=2, passage="High-variance tasks need 500 requests.")
+        self.db.execute("INSERT INTO passages VALUES (?, ?, ?, ?, ?)", tuple(second.values()))
+        parts = ["How long does contractor access last?", "How many requests are required?"]
+        reader = FakeReader([])
+
+        def find(_, index, model, question, mode):
+            return [self.hit] if question == parts[0] else [second]
+
+        def choose(question, hits):
+            text = "30 days" if question == parts[0] else "500 requests"
+            start = hits[0]["passage"].index(text)
+            return [(hits[0], 9.0, start, start + len(text))]
+
+        with patch("answer_search.retrieve", side_effect=find), patch.object(reader, "candidates", side_effect=choose):
+            result = answer_request(self.db, reader, " ".join(parts), margin=5.0)
+            self.assertEqual(result["answer"], "1. 30 days [1]\n2. 500 requests [2]")
+            self.assertEqual([item["doc_id"] for item in result["citations"]], ["policy", "handbook"])
+            self.db.execute("DELETE FROM passages WHERE doc_id = 'handbook'")
+            incomplete = answer_request(self.db, reader, " ".join(parts), margin=5.0)
+            self.assertEqual(incomplete, {"status": "insufficient_evidence", "answer": None, "citations": []})
+
+    def test_unplanned_dependent_question_abstains(self):
+        reader = FakeReader([(self.hit, 9.0, 32, 39)])
+        self.assertEqual(answer_request(self.db, reader, "What is the time and how do I renew?", 5.0),
+                         {"status": "insufficient_evidence", "answer": None, "citations": []})
 
 
 if __name__ == "__main__":
