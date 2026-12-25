@@ -301,6 +301,33 @@ Warm local P50 was 3.07 seconds without verification and 3.18 seconds with it. P
 
 Keep the second reader opt-in. The independent sample shows fewer unsupported answers, with zero gain in complete answers. The strict completion failure on `qst_0421` also shows that agreement on an excerpt does not check whether the response covered every required fact.
 
+## Checking answer completeness
+
+The optional `--check-completeness` mode adds narrowly scoped checks for time values. [The completeness rules](answer_completeness.py) retain a previous duration when the cited passage explicitly links it to a changed current default. For example, an extracted “120 seconds” becomes the exact cited text “120 seconds (was 180s).” When the text signals a changed default and the previous duration is missing, the command withholds the answer.
+
+The same mode also recognizes explicitly named tier wait-time comparisons and retention-window lists. It asks for each named value separately and requires a distinct cited span for each slot. Each quote must contain a duration whose surrounding statement identifies the requested category. Missing or mismatched evidence for one slot withholds the whole answer. These rules do not infer every implicit requirement or verify arbitrary lists and procedures.
+
+### Official completeness evaluation
+
+[The sampler](completeness_sample.py) excludes questions used by earlier answer experiments and fixes the selection by question ID hash. Both runs use the same release index, BM25 retriever, primary reader, and second reader. The only difference is the completeness flag.
+
+```powershell
+uv run --python 3.13 completeness_sample.py
+uv run --python 3.13 --with fastembed==0.7.4 --with faiss-cpu==1.12.0 answer_search.py evaluate data/evidence-release.sqlite data/completeness-holdout.jsonl --verify-evidence
+uv run --python 3.13 --with fastembed==0.7.4 --with faiss-cpu==1.12.0 answer_search.py evaluate data/evidence-release.sqlite data/completeness-holdout.jsonl --verify-evidence --check-completeness
+```
+
+| Result on 22 previously unused official questions | Without completeness check | With completeness check |
+| --- | ---: | ---: |
+| Complete, correct answers among 18 fully covered questions | 1 | 1 |
+| Complete answers to the two recognized time comparisons | 0 | 0 |
+| Abstentions on four questions with some labeled references missing | 4 | 4 |
+| Unsupported emitted answers | 0 | 0 |
+
+Both runs correctly answered `qst_0011` with the certification validity of 18 months. Neither answered the hosted-versus-dedicated wait time or the three storage retention windows. The strict completion gain on the 22-question sample was zero.
+
+The previously observed `qst_0421` is a separate regression control. On the same intact one-document index, the original verified path cited “120 seconds,” while completeness checking yielded “120 seconds (was 180s).” Removing the previous duration while retaining the current value and change wording yielded a null answer and zero citations. All 20 automated tests passed. The mode remains opt-in.
+
 ## Next evaluation cycle
 
 Repeat on mixed sources with broader reference coverage and an untouched evaluation split. Include conflicting-evidence questions and expand factuality review beyond the single-span baseline. Measure end-to-end P95/P99 under concurrent traffic after deploying a demo.
