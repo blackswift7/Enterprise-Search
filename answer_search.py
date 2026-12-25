@@ -2,6 +2,7 @@
 import argparse
 import json
 import math
+import re
 import time
 from contextlib import closing
 from pathlib import Path
@@ -20,6 +21,9 @@ MAX_INPUT_TOKENS = 512
 MAX_QUESTION_TOKENS = 128
 MAX_ANSWER_TOKENS = 40
 NO_ANSWER = {"status": "insufficient_evidence", "answer": None, "citations": []}
+MAX_PARTS = 8
+DEPENDENT_PART = re.compile(r"(?:\band\b|;)\s+(?:what|which|who|when|where|why|how|whether)\b",
+                            re.IGNORECASE)
 
 
 class EvidenceReader:
@@ -116,28 +120,74 @@ def verify_citation(db, result):
                 and row[2][start:end] == source["quote"] == result["answer"])
 
 
-def evaluate(db, reader, path, margin):
+def answer_request(db, reader, question, margin, parts=None):
+    """Return all required answers with citations, or withhold the whole response."""
+    if parts is None:
+        clauses = re.split(r"(?<=\?)\s+", question.strip())
+        if len(clauses) == 1:
+            if DEPENDENT_PART.search(question):
+                return dict(NO_ANSWER)
+            result = answer_question(db, reader, question, margin)
+            return result if verify_citation(db, result) else dict(NO_ANSWER)
+        parts = clauses
+    if (not isinstance(parts, list) or not 2 <= len(parts) <= MAX_PARTS
+            or any(not isinstance(part, str) or not part.strip() for part in parts)):
+        raise ValueError(f"Provide between 2 and {MAX_PARTS} nonempty part questions")
+    if len({part.strip().casefold().rstrip("?") for part in parts}) != len(parts):
+        raise ValueError("Part questions must be distinct")
+
+    answered_parts = []
+    citations = []
+    for part in parts:
+        result = answer_question(db, reader, part.strip(), margin)
+        if result["status"] != "answered" or not verify_citation(db, result):
+            return dict(NO_ANSWER)
+        citations.extend(result["citations"])
+        answered_parts.append({"question": part.strip(), "answer": result["answer"],
+                               "citation": len(citations)})
+    answer = "\n".join(f'{index}. {part["answer"]} [{part["citation"]}]'
+                       for index, part in enumerate(answered_parts, start=1))
+    return {"status": "answered", "answer": answer, "parts": answered_parts, "citations": citations}
+
+
+def evaluate(db, reader, path, margin, *, single_span_baseline=False):
     with path.open(encoding="utf-8") as file:
         questions = [json.loads(line) for line in file if line.strip()]
     if not questions:
         raise ValueError("No evaluation questions")
-    answer_question(db, reader, questions[0]["question"], margin)
+    def run(row):
+        if single_span_baseline:
+            result = answer_question(db, reader, row["question"], margin)
+            return result if verify_citation(db, result) else dict(NO_ANSWER)
+        return answer_request(db, reader, row["question"], margin, row.get("parts"))
+
+    run(questions[0])
     details, times = [], []
     for row in questions:
         start = time.perf_counter()
-        result = answer_question(db, reader, row["question"], margin)
+        result = run(row)
         times.append((time.perf_counter() - start) * 1000)
         expected = set(row.get("expected_doc_ids") or [])
         cited = [item["doc_id"] for item in result["citations"]]
+        if "parts" in result:
+            verified = all(verify_citation(db, {
+                "status": "answered", "answer": part["answer"],
+                "citations": [result["citations"][part["citation"] - 1]],
+            }) for part in result["parts"])
+        else:
+            verified = verify_citation(db, result)
         details.append({
             "question_id": row["question_id"], "question_type": row.get("question_type"),
-            "status": result["status"], "answer": result["answer"], "citation_verified": verify_citation(db, result),
+            "status": result["status"], "answer": result["answer"], "citation_verified": verified,
             "expected_source": bool(expected.intersection(cited)) if expected else None,
+            "all_expected_sources": expected.issubset(cited) if expected else None,
+            "parts": result.get("parts", []),
             "citations": [{key: value for key, value in item.items() if key != "passage"}
                           for item in result["citations"]],
         })
     return {
-        "margin": margin, "questions": len(details), "answerMs": latency(times),
+        "margin": margin, "single_span_baseline": single_span_baseline,
+        "questions": len(details), "answerMs": latency(times),
         "answered": sum(row["status"] == "answered" for row in details),
         "all_citations_verified": all(row["citation_verified"] for row in details),
         "details": details,
@@ -151,19 +201,25 @@ def main():
     parser.add_argument("input", help="Question text or path to benchmark questions")
     parser.add_argument("--threads", type=int, default=4)
     parser.add_argument("--min-margin", type=float, default=MIN_MARGIN)
+    parser.add_argument("--part", action="append", help="A required standalone question (repeat for each part)")
+    parser.add_argument("--single-span-baseline", action="store_true",
+                        help="Evaluate the original one-span pipeline without a part plan")
     args = parser.parse_args()
     if args.threads < 1:
         parser.error("--threads must be positive")
     if not math.isfinite(args.min_margin) or args.min_margin < 0:
         parser.error("--min-margin must be finite and nonnegative")
+    if args.part and args.command != "answer":
+        parser.error("--part applies to answer; use the parts field in evaluation rows")
+    if args.single_span_baseline and args.command != "evaluate":
+        parser.error("--single-span-baseline applies only to evaluate")
     reader = EvidenceReader(args.threads)
     with closing(open_db(args.database)) as db:
         if args.command == "answer":
-            result = answer_question(db, reader, args.input, args.min_margin)
-            if not verify_citation(db, result):
-                result = dict(NO_ANSWER)
+            result = answer_request(db, reader, args.input, args.min_margin, args.part)
         else:
-            result = evaluate(db, reader, Path(args.input), args.min_margin)
+            result = evaluate(db, reader, Path(args.input), args.min_margin,
+                              single_span_baseline=args.single_span_baseline)
     print(json.dumps(result, indent=2))
 
 
