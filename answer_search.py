@@ -219,7 +219,7 @@ def main():
                         help="Evaluate the original one-span pipeline without a part plan")
     parser.add_argument("--manual-plan-only", action="store_true",
                         help="Evaluate the previous pipeline without automatic decomposition")
-    parser.add_argument("--evidence", choices=("baseline", "expanded"),
+    parser.add_argument("--evidence", choices=("baseline", "expanded"), default="baseline",
                         help="Use the original BM25 window or expanded evidence retrieval")
     args = parser.parse_args()
     if args.threads < 1:
@@ -232,15 +232,14 @@ def main():
         parser.error("Baseline flags apply only to evaluate")
     if args.single_span_baseline and args.manual_plan_only:
         parser.error("Choose one baseline")
-    evidence = args.evidence or ("baseline" if args.manual_plan_only or args.single_span_baseline else "expanded")
     reader = EvidenceReader(args.threads)
     with closing(open_db(args.database)) as db:
         if args.command == "answer":
-            result = answer_request(db, reader, args.input, args.min_margin, args.part, evidence=evidence)
+            result = answer_request(db, reader, args.input, args.min_margin, args.part, evidence=args.evidence)
         else:
             result = evaluate(db, reader, Path(args.input), args.min_margin,
                               single_span_baseline=args.single_span_baseline,
-                              manual_plan_only=args.manual_plan_only, evidence=evidence)
+                              manual_plan_only=args.manual_plan_only, evidence=args.evidence)
     print(json.dumps(result, indent=2))
 
 
