@@ -1,0 +1,7 @@
+{"question_id":"focused-01","question_type":"focused","question":"What is the default access expiration for contractor requests in the entitlements playbook?","expected_doc_ids":["dsid_ba7d1565b0694e359983bccaa4bf5977"]}
+{"question_id":"focused-02","question_type":"focused","question":"What is the default access expiration for internal hires in the entitlements playbook?","expected_doc_ids":["dsid_ba7d1565b0694e359983bccaa4bf5977"]}
+{"question_id":"focused-03","question_type":"focused","question":"What is the time range of the default window in the Production Change Management Standard?","expected_doc_ids":["dsid_319db001cae246bbbb16f441b64d9b82"]}
+{"question_id":"focused-04","question_type":"focused","question":"In the causal regression investigation handbook, how many requests per slice are needed for high-variance tasks?","expected_doc_ids":["dsid_e044274a9d184700bb8cdf9ddb6d9d02"]}
+{"question_id":"focused-05","question_type":"focused","question":"In the Go-Live Protocols runbook, how long must P95 latency stay above 2000 ms to trigger escalation?","expected_doc_ids":["dsid_9c8cb10d65324c03a8ededbd98c1b058"]}
+{"question_id":"focused-06","question_type":"near_match_missing","question":"What is the default access expiration for lunar subcontractors in the entitlements playbook?","expected_doc_ids":[]}
+{"question_id":"focused-07","question_type":"near_match_missing","question":"What is the default Sunday production change window in the Production Change Management Standard?","expected_doc_ids":[]}
