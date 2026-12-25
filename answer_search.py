@@ -16,6 +16,7 @@ from answer_completeness import complete_time_span, comparison_part_supported, t
 from answer_verifier import VERIFIER_MODEL, VERIFIER_REVISION, verified_candidates
 from evidence_search import expanded_evidence
 from question_planner import plan_question
+from time_evidence import find_time_evidence, time_evidence_plan
 from vector_search import latency, open_db, retrieve
 
 MODEL = "onnx-community/roberta-base-squad2-ONNX"
@@ -131,9 +132,28 @@ def verify_citation(db, result):
                 and row[2][start:end] == source["quote"] == result["answer"])
 
 
+def multipart_result(parts, citations):
+    answer = "\n".join(f'{index}. {part["answer"]} [{part["citation"]}]'
+                       for index, part in enumerate(parts, start=1))
+    return {"status": "answered", "answer": answer, "parts": parts, "citations": citations}
+
+
 def answer_request(db, reader, question, margin, parts=None, *, automatic=True, evidence="baseline",
-                   verifier=None, completeness=False):
+                   verifier=None, completeness=False, time_evidence=False):
     """Return all required answers with citations, or withhold the whole response."""
+    plan = time_evidence_plan(question) if time_evidence and automatic and parts is None else None
+    if plan:
+        spans = find_time_evidence(db, question, plan)
+        if not spans:
+            return dict(NO_ANSWER)
+        answers, sources = [], []
+        for part, hit, start, end in spans:
+            result = cited_answer(hit, start, end)
+            if not result or not verify_citation(db, result):
+                return dict(NO_ANSWER)
+            sources.extend(result["citations"])
+            answers.append({"question": part, "answer": result["answer"], "citation": len(sources)})
+        return multipart_result(answers, sources)
     comparison = time_comparison_parts(question) if completeness and automatic and parts is None else None
     if comparison:
         parts = comparison
@@ -172,13 +192,11 @@ def answer_request(db, reader, question, margin, parts=None, *, automatic=True, 
         citations.extend(result["citations"])
         answered_parts.append({"question": part.strip(), "answer": result["answer"],
                                "citation": len(citations)})
-    answer = "\n".join(f'{index}. {part["answer"]} [{part["citation"]}]'
-                       for index, part in enumerate(answered_parts, start=1))
-    return {"status": "answered", "answer": answer, "parts": answered_parts, "citations": citations}
+    return multipart_result(answered_parts, citations)
 
 
 def evaluate(db, reader, path, margin, *, single_span_baseline=False, manual_plan_only=False,
-             evidence="baseline", verifier=None, completeness=False):
+             evidence="baseline", verifier=None, completeness=False, time_evidence=False):
     with path.open(encoding="utf-8") as file:
         questions = [json.loads(line) for line in file if line.strip()]
     if not questions:
@@ -189,7 +207,7 @@ def evaluate(db, reader, path, margin, *, single_span_baseline=False, manual_pla
             return result if verify_citation(db, result) else dict(NO_ANSWER)
         return answer_request(db, reader, row["question"], margin, row.get("parts"),
                               automatic=not manual_plan_only, evidence=evidence, verifier=verifier,
-                              completeness=completeness)
+                              completeness=completeness, time_evidence=time_evidence)
 
     run(questions[0])
     details, times = [], []
@@ -206,13 +224,15 @@ def evaluate(db, reader, path, margin, *, single_span_baseline=False, manual_pla
             }) for part in result["parts"])
         else:
             verified = verify_citation(db, result)
+        plan = time_evidence_plan(row["question"]) if time_evidence else None
         details.append({
             "question_id": row["question_id"], "question_type": row.get("question_type"),
             "status": result["status"], "answer": result["answer"], "citation_verified": verified,
             "expected_source": bool(expected.intersection(cited)) if expected else None,
             "all_expected_sources": expected.issubset(cited) if expected else None,
             "parts": result.get("parts", []),
-            "automatic_plan": (((time_comparison_parts(row["question"]) if completeness else None)
+            "automatic_plan": ((([part for _, part, _ in plan] if plan else None)
+                                or (time_comparison_parts(row["question"]) if completeness else None)
                                 or plan_question(row["question"]))
                                if row.get("parts") is None and not single_span_baseline
                                and not manual_plan_only else None),
@@ -225,6 +245,7 @@ def evaluate(db, reader, path, margin, *, single_span_baseline=False, manual_pla
         "evidence": "baseline" if single_span_baseline else evidence,
         "answer_verifier": VERIFIER_MODEL if verifier is not None else None,
         "completeness_check": completeness,
+        "time_evidence": time_evidence,
         "questions": len(details), "answerMs": latency(times),
         "answered": sum(row["status"] == "answered" for row in details),
         "all_citations_verified": all(row["citation_verified"] for row in details),
@@ -250,6 +271,8 @@ def main():
                         help="Check case references and confirm each answer with a second reader")
     parser.add_argument("--check-completeness", action="store_true",
                         help="Require supported time-comparison details before returning an answer")
+    parser.add_argument("--time-evidence", action="store_true",
+                        help="Find exact per-category statements for recognized time comparisons")
     args = parser.parse_args()
     if args.threads < 1:
         parser.error("--threads must be positive")
@@ -263,6 +286,8 @@ def main():
         parser.error("Choose one baseline")
     if args.single_span_baseline and (args.verify_evidence or args.check_completeness):
         parser.error("The original one-span baseline does not use optional answer checks")
+    if args.time_evidence and not args.check_completeness:
+        parser.error("--time-evidence requires --check-completeness")
     reader = EvidenceReader(args.threads)
     verifier = (EvidenceReader(args.threads, VERIFIER_MODEL, VERIFIER_REVISION)
                 if args.verify_evidence else None)
@@ -270,12 +295,13 @@ def main():
         if args.command == "answer":
             result = answer_request(db, reader, args.input, args.min_margin, args.part,
                                     evidence=args.evidence, verifier=verifier,
-                                    completeness=args.check_completeness)
+                                    completeness=args.check_completeness, time_evidence=args.time_evidence)
         else:
             result = evaluate(db, reader, Path(args.input), args.min_margin,
                               single_span_baseline=args.single_span_baseline,
                               manual_plan_only=args.manual_plan_only, evidence=args.evidence,
-                              verifier=verifier, completeness=args.check_completeness)
+                              verifier=verifier, completeness=args.check_completeness,
+                              time_evidence=args.time_evidence)
     print(json.dumps(result, indent=2))
 
 
