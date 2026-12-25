@@ -12,6 +12,7 @@ import onnxruntime as ort
 from huggingface_hub import snapshot_download
 from tokenizers import Tokenizer
 
+from question_planner import plan_question
 from vector_search import latency, open_db, retrieve
 
 MODEL = "onnx-community/roberta-base-squad2-ONNX"
@@ -120,12 +121,15 @@ def verify_citation(db, result):
                 and row[2][start:end] == source["quote"] == result["answer"])
 
 
-def answer_request(db, reader, question, margin, parts=None):
+def answer_request(db, reader, question, margin, parts=None, *, automatic=True):
     """Return all required answers with citations, or withhold the whole response."""
     if parts is None:
-        clauses = re.split(r"(?<=\?)\s+", question.strip())
+        clauses = (plan_question(question) if automatic
+                   else re.split(r"(?<=\?)\s+", question.strip()))
+        if not clauses or len(clauses) > MAX_PARTS:
+            return dict(NO_ANSWER)
         if len(clauses) == 1:
-            if DEPENDENT_PART.search(question):
+            if not automatic and DEPENDENT_PART.search(question):
                 return dict(NO_ANSWER)
             result = answer_question(db, reader, question, margin)
             return result if verify_citation(db, result) else dict(NO_ANSWER)
@@ -150,7 +154,7 @@ def answer_request(db, reader, question, margin, parts=None):
     return {"status": "answered", "answer": answer, "parts": answered_parts, "citations": citations}
 
 
-def evaluate(db, reader, path, margin, *, single_span_baseline=False):
+def evaluate(db, reader, path, margin, *, single_span_baseline=False, manual_plan_only=False):
     with path.open(encoding="utf-8") as file:
         questions = [json.loads(line) for line in file if line.strip()]
     if not questions:
@@ -159,7 +163,8 @@ def evaluate(db, reader, path, margin, *, single_span_baseline=False):
         if single_span_baseline:
             result = answer_question(db, reader, row["question"], margin)
             return result if verify_citation(db, result) else dict(NO_ANSWER)
-        return answer_request(db, reader, row["question"], margin, row.get("parts"))
+        return answer_request(db, reader, row["question"], margin, row.get("parts"),
+                              automatic=not manual_plan_only)
 
     run(questions[0])
     details, times = [], []
@@ -182,11 +187,15 @@ def evaluate(db, reader, path, margin, *, single_span_baseline=False):
             "expected_source": bool(expected.intersection(cited)) if expected else None,
             "all_expected_sources": expected.issubset(cited) if expected else None,
             "parts": result.get("parts", []),
+            "automatic_plan": (plan_question(row["question"])
+                               if row.get("parts") is None and not single_span_baseline
+                               and not manual_plan_only else None),
             "citations": [{key: value for key, value in item.items() if key != "passage"}
                           for item in result["citations"]],
         })
     return {
         "margin": margin, "single_span_baseline": single_span_baseline,
+        "manual_plan_only": manual_plan_only,
         "questions": len(details), "answerMs": latency(times),
         "answered": sum(row["status"] == "answered" for row in details),
         "all_citations_verified": all(row["citation_verified"] for row in details),
@@ -204,6 +213,8 @@ def main():
     parser.add_argument("--part", action="append", help="A required standalone question (repeat for each part)")
     parser.add_argument("--single-span-baseline", action="store_true",
                         help="Evaluate the original one-span pipeline without a part plan")
+    parser.add_argument("--manual-plan-only", action="store_true",
+                        help="Evaluate the previous pipeline without automatic decomposition")
     args = parser.parse_args()
     if args.threads < 1:
         parser.error("--threads must be positive")
@@ -211,15 +222,18 @@ def main():
         parser.error("--min-margin must be finite and nonnegative")
     if args.part and args.command != "answer":
         parser.error("--part applies to answer; use the parts field in evaluation rows")
-    if args.single_span_baseline and args.command != "evaluate":
-        parser.error("--single-span-baseline applies only to evaluate")
+    if (args.single_span_baseline or args.manual_plan_only) and args.command != "evaluate":
+        parser.error("Baseline flags apply only to evaluate")
+    if args.single_span_baseline and args.manual_plan_only:
+        parser.error("Choose one baseline")
     reader = EvidenceReader(args.threads)
     with closing(open_db(args.database)) as db:
         if args.command == "answer":
             result = answer_request(db, reader, args.input, args.min_margin, args.part)
         else:
             result = evaluate(db, reader, Path(args.input), args.min_margin,
-                              single_span_baseline=args.single_span_baseline)
+                              single_span_baseline=args.single_span_baseline,
+                              manual_plan_only=args.manual_plan_only)
     print(json.dumps(result, indent=2))
 
 
