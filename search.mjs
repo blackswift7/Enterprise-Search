@@ -16,6 +16,56 @@ export function chunks(text, size, overlap) {
   return passages;
 }
 
+export function sectionChunks(text, size, overlap) {
+  chunks('', size, overlap);
+  const passages = [];
+  let heading = [];
+  let paragraph = [];
+  let current = [];
+  let pending = false;
+  const flush = () => {
+    if (pending) passages.push([...heading, ...current].join(' '));
+    current = [];
+    pending = false;
+  };
+  const addParagraph = () => {
+    if (!paragraph.length) return;
+    const words = paragraph.join(' ').match(/\S+/gu) ?? [];
+    const capacity = size - heading.length;
+    if (words.length > capacity) {
+      flush();
+      for (const piece of chunks(words.join(' '), capacity, Math.min(overlap, capacity - 1))) {
+        passages.push([...heading, piece].join(' '));
+      }
+    } else {
+      if (current.length + words.length > capacity) {
+        const keep = Math.min(overlap, capacity - words.length);
+        const tail = keep ? current.slice(-keep) : [];
+        flush();
+        current = tail;
+      }
+      current.push(...words);
+      pending = true;
+    }
+    paragraph = [];
+  };
+  for (const line of text.split(/\r?\n/u)) {
+    const title = line.match(/^\s{0,3}#{1,6}\s+(.+?)\s*$/u);
+    if (title) {
+      addParagraph();
+      flush();
+      heading = title[1].split(/\s+/u).slice(0, Math.floor(size / 4));
+    } else if (line.trim()) {
+      paragraph.push(line);
+    } else {
+      addParagraph();
+    }
+  }
+  addParagraph();
+  flush();
+  return passages.length ? passages : chunks(text, size, overlap);
+}
+
 export function search(db, question, limit = 10) {
   const words = [...new Set(question.toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? [])];
   if (!words.length) return [];
@@ -41,7 +91,7 @@ export function measure(hits, expected) {
     averagePrecision: precisionSum / gold.size };
 }
 
-async function ingest(db, path, size, overlap) {
+async function ingest(db, path, size, overlap, strategy) {
   db.exec('BEGIN');
   try {
     db.exec(`DROP TABLE IF EXISTS passages;
@@ -57,7 +107,8 @@ async function ingest(db, path, size, overlap) {
     for await (const line of lines) {
       if (!line.trim()) continue;
       const row = JSON.parse(line);
-      const pieces = chunks(row.content, size, overlap);
+      const split = strategy === 'sections' ? sectionChunks : chunks;
+      const pieces = split(row.content, size, overlap);
       if (pieces.length) insertId.run(row.doc_id);
       for (const [index, piece] of pieces.entries()) {
         insert.run(row.doc_id, row.source_type, row.title ?? '', piece, index + 1);
@@ -67,7 +118,7 @@ async function ingest(db, path, size, overlap) {
     }
     if (!passages) throw new Error('The input has no searchable passages');
     db.exec('COMMIT');
-    return { documents, passages, size, overlap };
+    return { documents, passages, size, overlap, strategy };
   } catch (error) {
     db.exec('ROLLBACK');
     throw error;
@@ -107,13 +158,14 @@ function evaluate(db, path) {
 }
 
 async function main() {
-  const [command, indexPath, argument, size = '160', overlap = '30'] = process.argv.slice(2);
+  const [command, indexPath, argument, size = '160', overlap = '30', strategy = 'fixed'] = process.argv.slice(2);
   if (!['ingest', 'search', 'evaluate'].includes(command) || !indexPath || !argument) {
-    throw new Error('Usage: node search.mjs <ingest|search|evaluate> <index.sqlite> <corpus.jsonl|question|questions.jsonl> [size] [overlap]');
+    throw new Error('Usage: node search.mjs <ingest|search|evaluate> <index.sqlite> <corpus.jsonl|question|questions.jsonl> [size] [overlap] [fixed|sections]');
   }
+  if (!['fixed', 'sections'].includes(strategy)) throw new Error('Unknown chunking strategy');
   const db = new DatabaseSync(indexPath, { readOnly: command !== 'ingest' });
   try {
-    const result = command === 'ingest' ? await ingest(db, argument, Number(size), Number(overlap))
+    const result = command === 'ingest' ? await ingest(db, argument, Number(size), Number(overlap), strategy)
       : command === 'search' ? search(db, argument) : evaluate(db, argument);
     console.log(JSON.stringify(result, null, 2));
   } finally {
