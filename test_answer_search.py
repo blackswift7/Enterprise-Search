@@ -1,8 +1,10 @@
 import sqlite3
 import unittest
+from contextlib import closing
 from unittest.mock import patch
 
 from answer_search import answer_question, answer_request, verify_citation
+from answer_verifier import case_context_matches, matching_approval_scope, verified_candidates
 from evidence_search import expanded_evidence, focused_query
 from question_planner import plan_question
 
@@ -135,7 +137,7 @@ class EvidenceSearchTests(unittest.TestCase):
                          "sup 991234 rollback policy")
 
     def test_neighbors_stay_in_the_same_document_and_exclude_duplicates(self):
-        with sqlite3.connect(":memory:") as db:
+        with closing(sqlite3.connect(":memory:")) as db:
             db.execute("CREATE TABLE passages (doc_id, source_type, title, passage, ordinal)")
             db.executemany("INSERT INTO passages VALUES (?, ?, ?, ?, ?)", [
                 ("previous", "wiki", "Previous", "Unrelated content", 1),
@@ -147,6 +149,67 @@ class EvidenceSearchTests(unittest.TestCase):
                 hits = expanded_evidence(db, "What are the rollback requirements?")
         self.assertEqual([(hit["doc_id"], hit["ordinal"]) for hit in hits],
                          [("wanted", 1), ("wanted", 2)])
+
+
+class AnswerVerificationTests(unittest.TestCase):
+    def test_joint_approval_is_not_a_single_approver_deadline(self):
+        question = "What is the turnaround time for security to approve a high risk role?"
+        hit = dict(passage="High-risk access: Owner + Security + Finance approval. SLA 48 hours.")
+        start = hit["passage"].index("48 hours")
+        self.assertFalse(matching_approval_scope(question, hit, start, start + 8))
+        hit["passage"] = "High-risk roles: Security approves access within 3 business days."
+        start = hit["passage"].index("3 business days")
+        self.assertTrue(matching_approval_scope(question, hit, start, start + 15))
+        hit["passage"] = "For high-risk systems, Security must approve within 5 business days."
+        start = hit["passage"].index("5 business days")
+        self.assertFalse(matching_approval_scope(question, hit, start, start + 15))
+
+    def test_explicit_ticket_must_match_the_cited_case(self):
+        question = "What was the retry limit for incident SUP-123?"
+        hit = dict(title="Incident SUP-124", passage="The incident retry limit was three.")
+        self.assertFalse(case_context_matches(question, hit))
+        hit["title"] = "Incident SUP-123"
+        self.assertTrue(case_context_matches(question, hit))
+
+    def test_review_requires_agreement_on_the_answer_and_sufficient_score(self):
+        hit = dict(title="Backup retries", passage="The backup retry limit is 3, not 30.")
+        question = "What is the backup retry limit?"
+        start = hit["passage"].index("3")
+        proposals = [(hit, 2.0, start, start + 1)]
+        correct = FakeReader([(hit, 6.0, start, start + 1)])
+        different = FakeReader([(hit, 6.0, start + 7, start + 9)])
+        weak = FakeReader([(hit, 4.0, start, start + 1)])
+        self.assertEqual(list(verified_candidates(question, proposals, correct, 5)), proposals)
+        self.assertEqual(list(verified_candidates(question, proposals, different, 5)), [])
+        self.assertEqual(list(verified_candidates(question, proposals, weak, 5)), [])
+
+    def test_part_with_unconfirmed_answer_suppresses_preceding_parts(self):
+        first = dict(doc_id="a", source_type="wiki", title="Backup retry limit",
+                     passage="Backup retry limit: 3.", ordinal=1)
+        second = dict(doc_id="b", source_type="wiki", title="Backup retention limit",
+                      passage="Backup retention limit: 90 days.", ordinal=1)
+        parts = ["What is the backup retry limit?", "What is the backup retention limit?"]
+        with closing(sqlite3.connect(":memory:")) as db:
+            db.execute("CREATE TABLE passages (doc_id, source_type, title, passage, ordinal)")
+            db.executemany("INSERT INTO passages VALUES (?, ?, ?, ?, ?)",
+                           [tuple(hit.values()) for hit in (first, second)])
+            reader = FakeReader([])
+            verifier = FakeReader([])
+
+            def propose(question, hits):
+                part = hits[0]
+                quote = "3" if part is first else "90 days"
+                start = part["passage"].index(quote)
+                return [(part, 6.0, start, start + len(quote))]
+
+            def review(question, hits):
+                return propose(question, hits) if hits[0] is first else []
+
+            with (patch("answer_search.retrieve", side_effect=[[first], [second]]),
+                  patch.object(reader, "candidates", side_effect=propose),
+                  patch.object(verifier, "candidates", side_effect=review)):
+                response = answer_request(db, reader, "Backup limits", 5.0, parts, verifier=verifier)
+        self.assertEqual(response, {"status": "insufficient_evidence", "answer": None, "citations": []})
 
 
 if __name__ == "__main__":
