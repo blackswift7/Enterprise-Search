@@ -29,7 +29,8 @@ foreach ($mode in 'lexical', 'semantic', 'hybrid') {
 - **Heading and paragraph boundaries** start a new section at each Markdown ATX heading and pack complete paragraphs within it up to the word limit. The current heading is repeated within that limit. Oversized paragraphs use fixed windows, and overlap is used only when there is room within a section. Plain text still uses blank lines as paragraph boundaries.
 - **Lexical search** uses SQLite FTS5 with BM25. The title field has double the weight of the passage field. A word shared with fewer passages carries more weight.
 - **Semantic search** embeds the title and passage using [BGE Small English v1.5](https://huggingface.co/BAAI/bge-small-en-v1.5) through FastEmbed. The locally runnable English model produces 384-dimensional vectors. The SQLite companion database persists a [FAISS Flat index](https://github.com/facebookresearch/faiss/wiki/Faiss-indexes). It checks every vector and uses the inner product of normalized vectors, equivalent to cosine similarity. This gives an exact-search reference point before introducing a faster approximate index. Passage row IDs link the index to the text and source metadata. Rebuild the vector database after rebuilding the passage database.
-- **Hybrid search** takes the first 40 passages from each retriever and combines them with reciprocal rank fusion. A passage receives `1 / (60 + rank)` from each list where it appears, with equal weight for both lists. The final output contains up to 10 passages. Rank fusion avoids comparing raw BM25 and cosine scores on different scales.
+- **Hybrid search** takes the first 40 passages from each retriever by default and combines them with reciprocal rank fusion. A passage receives `weight / (60 + rank)` from each list where it appears. Set the word-search share with `--lexical-weight`. The semantic share is one minus that value. Rank fusion avoids comparing raw BM25 and cosine scores on different scales.
+- **Optional reranking** uses [MiniLM-L-6-v2](https://huggingface.co/Xenova/ms-marco-MiniLM-L-6-v2), a small English cross-encoder that scores each question and passage together. Set `--rerank-depth` to choose how many initial candidates are rescored. The program still returns up to ten passages. The default depth is zero, so the baseline does not run the second model.
 
 ## How to read the evaluation
 
@@ -75,6 +76,53 @@ Hybrid improved over semantic search by 11.00 percentage points of recall and 3.
 
 The three evaluation commands ran sequentially with four threads and a warm-up query per mode. With 20 measurements, P99 is the slowest observed request. The pilot only measures local retrieval. Next, inspect separate results for exact identifiers and paraphrases, and test weighted fusion on development questions before checking it on an untouched evaluation set.
 
+## Experiment 3. Question types, fusion weights, and reranking
+
+This experiment reuses the 79 documents, 678 fixed-window passages, and 20 questions from Experiment 2. EnterpriseRAG-Bench labels six pilot questions as `basic` and six as `semantic`. We use `basic` as a proxy for direct wording. It is the dataset's single-document question category, so it does not guarantee exact term overlap. The `semantic` label is for questions phrased with less keyword overlap. The overall scores also include the other eight questions. All runs used one warm-up query and four CPU threads. Lexical retrieval and FAISS were already built. The timers exclude model load.
+
+| Retriever | Overall recall | Overall precision | Overall MAP | Basic recall | Basic MAP | Semantic recall | Semantic MAP |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Lexical | 94.11% | 35.95% | 77.34% | 100.00% | 80.56% | 100.00% | 69.05% |
+| Semantic | 74.50% | 31.75% | 62.83% | 100.00% | 88.89% | 50.00% | 25.56% |
+| Hybrid 25/75 | 80.50% | 34.77% | 67.85% | 100.00% | 100.00% | 66.67% | 26.94% |
+| Hybrid 50/50 | 85.50% | 36.59% | 66.56% | 100.00% | 100.00% | 83.33% | 21.53% |
+| Hybrid 65/35 | 90.50% | 35.45% | 67.95% | 100.00% | 100.00% | 100.00% | 26.16% |
+| Hybrid 75/25 | 92.33% | 36.22% | 67.82% | 100.00% | 91.67% | 100.00% | 29.72% |
+| Hybrid 90/10 | 93.00% | 36.03% | 73.38% | 100.00% | 91.67% | 100.00% | 48.61% |
+
+Weights are lexical/semantic. A 90/10 split led the hybrid settings in overall recall and MAP. Relative to the 50/50 baseline it added 7.50 percentage points of recall and 6.83 points of MAP. Lexical search still led on both overall measures. In the semantic group, returning the relevant document somewhere in the first ten passages was easier than placing it high. For example, hybrid 90/10 reached the same recall as lexical but its MAP was 20.44 points lower.
+
+To reproduce the weight sweep after building the pilot indexes:
+
+```powershell
+foreach ($weight in '0.25', '0.50', '0.65', '0.75', '0.90') {
+    uv run --python 3.13 --with fastembed==0.7.4 --with faiss-cpu==1.12.0 vector_search.py evaluate data/pilot-160.sqlite data/pilot-questions.jsonl --mode hybrid --lexical-weight $weight --threads 4
+}
+```
+
+### Reranking results
+
+The cross-encoder receives the title and passage together with the question. At depth 10 it can only reorder the ten candidates. At depth 20 it can replace passages that would otherwise appear in the final ten. The total P95/P99 columns include initial retrieval and reranking. The reranker-only column times the second scoring and sorting stage.
+
+| First-stage retrieval | Rerank depth | Recall | Precision | MAP | Total P95 (ms) | Total P99 (ms) | Reranker P95 (ms) |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Lexical | 0 | 94.11% | 35.95% | 77.34% | 3.89 | 4.91 | — |
+| Lexical | 10 | 94.11% | 35.95% | 81.69% | 1,497.32 | 1,781.41 | 1,494.90 |
+| Lexical | 20 | 88.56% | 38.40% | 77.30% | 4,355.35 | 10,077.61 | 4,349.15 |
+| Hybrid 75/25 | 0 | 92.33% | 36.22% | 67.82% | 30.62 | 36.35 | — |
+| Hybrid 75/25 | 20 | 88.00% | 38.21% | 77.41% | 3,277.03 | 3,906.38 | 3,202.52 |
+
+Reranking the first ten lexical hits improved overall MAP by 4.35 percentage points with the same retrieved evidence. Basic MAP rose from 80.56% to 100.00%, while semantic MAP fell from 69.05% to 66.67%. The semantic group lost one reference when lexical search reranked 20 candidates and kept ten. With the 75/25 hybrid, reranking 20 raised semantic MAP from 29.72% to 55.56% but lowered semantic recall from 100.00% to 83.33%. The hybrid gained 9.59 points of overall MAP and lost 4.33 points of overall recall.
+
+Keep lexical search with reranking disabled as the default. Depth 10 is a candidate when ranking quality is worth the observed latency. With only 20 requests per setting, P99 is the slowest observed request, and the 10-second value at lexical depth 20 needs a larger timing run before it can characterize typical tail behavior. These experiments use the same pilot for all comparisons, including weight selection. They do not estimate held-out quality or production latency.
+
+```powershell
+foreach ($depth in 10, 20) {
+    uv run --python 3.13 --with fastembed==0.7.4 --with faiss-cpu==1.12.0 vector_search.py evaluate data/pilot-160.sqlite data/pilot-questions.jsonl --mode lexical --rerank-depth $depth --threads 4
+}
+uv run --python 3.13 --with fastembed==0.7.4 --with faiss-cpu==1.12.0 vector_search.py evaluate data/pilot-160.sqlite data/pilot-questions.jsonl --mode hybrid --lexical-weight 0.75 --rerank-depth 20 --threads 4
+```
+
 ## Next evaluation cycle
 
-Repeat on mixed sources with broader reference coverage. Hold the retrieval method fixed when comparing chunkers and hold the chunker fixed when comparing search modes. Compare both quality and index size before changing the default. Then evaluate reranking, which uses a second model to score each question and passage together. Verify source IDs against returned evidence and measure whether cited text supports each answer claim. Include unanswerable and conflicting-evidence questions in the factuality evaluation. Measure end-to-end P95/P99 under concurrent traffic after deploying a demo.
+Repeat on mixed sources with broader reference coverage and an untouched evaluation split. Hold the retrieval method fixed when comparing chunkers and hold the chunker fixed when comparing search modes. Compare quality, index size, and latency before changing the default. Verify source IDs against returned evidence and measure whether cited text supports each answer claim. Include unanswerable and conflicting-evidence questions in the factuality evaluation. Measure end-to-end P95/P99 under concurrent traffic after deploying a demo.
