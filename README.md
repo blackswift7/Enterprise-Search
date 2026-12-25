@@ -163,7 +163,7 @@ The four automated tests cover exact extraction, citation tampering, altered ans
 
 Give the answer command two to eight standalone question parts by repeating `--part`, or enter multiple standalone questions ending in question marks. Use the `parts` array for benchmark rows. Each part should repeat any entity or qualifier needed to understand it. The system retrieves and scores evidence separately for each part at the same default margin of 5.0. It assembles numbered excerpts only after all required parts pass the stored-source check. Each part includes its own citation reference, and the cited passages may come from different documents.
 
-The command withholds the entire answer if any part is missing, below the margin, or fails verification. For a dependent compound clause such as “and how long,” the command abstains when it detects the pattern and has no explicit part plan. It does not infer a comprehensive plan for arbitrary wording. The caller needs to supply every requirement, including exceptions and conditions. Citations prove the provenance of each excerpt, while correctness still depends on whether each excerpt answers its part.
+The command withholds the entire answer if any part is missing, below the margin, or fails verification. It can infer a plan for supported English question structures. The caller can still supply explicit parts for cases the automatic planner cannot resolve. Citations prove the provenance of each excerpt, while correctness still depends on whether each excerpt answers its part.
 
 ```powershell
 uv run --python 3.13 --with fastembed==0.7.4 --with faiss-cpu==1.12.0 answer_search.py answer data/pilot-160.sqlite "Contractor access and regression sample size" --part "What is the company policy for how long contractor access should last by default before it expires, according to the access and permissions playbook?" --part "In the causal regression investigation handbook, how many requests per slice are needed for high-variance tasks?"
@@ -186,6 +186,32 @@ All seven emitted part citations matched the stored excerpts and were checked ag
 We also repeated the previous 26-question official pilot with explicit plans for `qst_0025` and `qst_0102`. The total remained one correct answer among six answerable questions and 20 abstentions among twenty Info Not Found questions. The two official probes still had required parts below the margin. A lower margin would have admitted a misleading "30 days" answer for a deliberately unsupported contractor qualifier in a separate diagnostic check. Keep the existing margin while improving retrieval and reading for individual parts. The three gains are results on controlled cases, not a benchmark-wide accuracy estimate.
 
 The unit suite also checks that the two-part result has two document citations and that an invalid second citation suppresses the entire response.
+
+## Automatic question planning
+
+[The rule-based planner](question_planner.py) splits coordinated questions, repeats explicit scope, and handles a few shared requirements. For example, it can connect a duration question to a stated threshold or carry the measured quantity from a range question into a follow-up limit question. It does not generate answer facts, use benchmark labels, or see reference documents. Unresolved references, unsupported open lists, and structurally ambiguous clauses lead to abstention when detected. Some natural-language dependencies are outside its detection rules. Explicit plans remain available for those cases.
+
+The answer pipeline applies the same reader and 5.0 margin to each generated part and checks every citation against SQLite. If any part fails, it emits a null answer and zero citations. In evaluation mode, `automatic_plan` shows what was generated even when the answer was withheld. The answer command still does not display partial answer text.
+
+### Official pilot comparison
+
+The comparison uses the 3,000-document Confluence index from Experiment 1. [The sampler](planner_sample.py) selects earlier Basic controls, fully covered official questions flagged as complex by the planner, and all 20 official Info Not Found questions. It uses no manual decomposition. The baseline uses the previous explicit-plan-only pipeline on the same questions and without explicit plans.
+
+```powershell
+uv run --python 3.13 planner_sample.py
+uv run --python 3.13 --with fastembed==0.7.4 --with faiss-cpu==1.12.0 answer_search.py evaluate data/bench-160.sqlite data/planner-official.jsonl --manual-plan-only
+uv run --python 3.13 --with fastembed==0.7.4 --with faiss-cpu==1.12.0 answer_search.py evaluate data/bench-160.sqlite data/planner-official.jsonl
+```
+
+| Official pilot outcome | Explicit-plan-only baseline | Automatic planner |
+| --- | ---: | ---: |
+| Complete, correct answers among 28 answerable questions | 0 | 1 |
+| Abstentions among those 28 questions | 28 | 27 |
+| Correct abstentions among 20 Info Not Found questions | 20 | 20 |
+
+The complete answer was `qst_0469`. The two cited facts were the normal daytime cafeteria noise range of 45–55 dB and a short-term lunchtime maximum of 65 dB. Both excerpts came from passage 2 of the reference document. We checked both values and their time qualifiers against the reference answer and the cited passage. The first planner version omitted the word “noise” from the follow-up limit question and abstained. Carrying the measured quantity into the second question recovered the missing answer at the same margin. We used this pilot to make that refinement, so the one-answer gain is a development result and needs independent validation.
+
+For an evidence-ablation check, we copied the index and removed just the lunchtime-limit clause from the reference passage. The daytime range was still indexed. The same official question then returned `insufficient_evidence`, a null answer, and no citations. A separate control composed of two standalone questions returned two citations with intact evidence and also withheld the entire response after removing its second source. All 11 automated tests passed.
 
 ## Next evaluation cycle
 
