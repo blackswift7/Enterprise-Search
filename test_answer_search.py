@@ -61,6 +61,15 @@ class CitationTests(unittest.TestCase):
         result = self.answer([(self.hit, 9.0, 0, 10)], question="  ")
         self.assertEqual(result["status"], "insufficient_evidence")
 
+    def test_content_word_search_leaves_the_reader_question_unchanged(self):
+        question = "How long does contractor access last?"
+        reader = FakeReader([])
+        with (patch("answer_search.retrieve", return_value=[self.hit]) as find,
+              patch.object(reader, "candidates", return_value=[]) as read):
+            answer_question(self.db, reader, question, 5.0, evidence="content-words")
+        self.assertEqual(find.call_args.args[3], "long contractor access last")
+        self.assertEqual(read.call_args.args[0], question)
+
     def test_multiple_parts_have_distinct_verified_citations(self):
         second = dict(doc_id="handbook", title="Regression Handbook", source_type="wiki",
                       ordinal=2, passage="High-variance tasks need 500 requests.")

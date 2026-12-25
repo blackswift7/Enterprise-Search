@@ -14,7 +14,7 @@ from tokenizers import Tokenizer
 
 from answer_completeness import complete_time_span, comparison_part_supported, time_comparison_parts
 from answer_verifier import VERIFIER_MODEL, VERIFIER_REVISION, verified_candidates
-from evidence_search import expanded_evidence
+from evidence_search import expanded_evidence, focused_query
 from question_planner import plan_question
 from time_evidence import find_time_evidence, time_evidence_plan
 from vector_search import latency, open_db, retrieve
@@ -99,8 +99,10 @@ def cited_answer(hit, start, end):
 def answer_question(db, reader, question, margin, *, evidence="baseline", verifier=None, completeness=False):
     if not question.strip():
         return dict(NO_ANSWER)
+    # Content-word search changes only the query. The reader still sees the whole question.
+    query = focused_query(question) if evidence == "content-words" else question
     hits = (expanded_evidence(db, question) if evidence == "expanded"
-            else retrieve(db, None, None, question, "lexical"))
+            else retrieve(db, None, None, query, "lexical"))
     proposals = sorted(reader.candidates(question, hits), key=lambda row: -row[1])
     candidates = (verified_candidates(question, proposals, verifier, margin) if verifier is not None
                   else (row for row in proposals if row[1] >= margin))
@@ -265,8 +267,8 @@ def main():
                         help="Evaluate the original one-span pipeline without a part plan")
     parser.add_argument("--manual-plan-only", action="store_true",
                         help="Evaluate the previous pipeline without automatic decomposition")
-    parser.add_argument("--evidence", choices=("baseline", "expanded"), default="baseline",
-                        help="Use the original BM25 window or expanded evidence retrieval")
+    parser.add_argument("--evidence", choices=("baseline", "content-words", "expanded"), default="baseline",
+                        help="Use the original BM25 window, drop function words from it, or expand it")
     parser.add_argument("--verify-evidence", action="store_true",
                         help="Check case references and confirm each answer with a second reader")
     parser.add_argument("--check-completeness", action="store_true",

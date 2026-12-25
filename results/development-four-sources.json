@@ -1,0 +1,341 @@
+{
+  "split": "development",
+  "database": "evidence-release.sqlite",
+  "questions": 126,
+  "scored": 122,
+  "planner_abstains": 30,
+  "required_facts": 480,
+  "facts_locatable_in_references": 125,
+  "queryMs": {
+    "full": {
+      "p50": 612.831683999957,
+      "p95": 994.9879060000058,
+      "p99": 1178.4317950000514
+    },
+    "focused": {
+      "p50": 227.3078670000359,
+      "p95": 450.82484500017017,
+      "p99": 501.2366109999675
+    }
+  },
+  "strategies": {
+    "baseline": {
+      "recall": 0.13825136612021857,
+      "precision": 0.07127894873796513,
+      "MAP": 0.1133413565790615,
+      "any_reference": 26,
+      "all_references": 10,
+      "locatable_facts_retrieved": 76,
+      "evidence_status": {
+        "document_beyond_depth": 105,
+        "evidence_retrieved": 9,
+        "document_below_cutoff": 7,
+        "passage_missed": 1
+      },
+      "planned_with_evidence": 7,
+      "recall_vs_baseline": {
+        "better": 0,
+        "worse": 0
+      },
+      "recall_by_type": {
+        "basic": [
+          0.1277,
+          47
+        ],
+        "completeness": [
+          0.3222,
+          2
+        ],
+        "conflicting_info": [
+          0.5,
+          5
+        ],
+        "constrained": [
+          0.0,
+          2
+        ],
+        "intra_document_reasoning": [
+          0.0769,
+          13
+        ],
+        "miscellaneous": [
+          0.1667,
+          6
+        ],
+        "project_related": [
+          0.4136,
+          9
+        ],
+        "semantic": [
+          0.0526,
+          38
+        ]
+      }
+    },
+    "content-words": {
+      "recall": 0.13825136612021857,
+      "precision": 0.07327608639084049,
+      "MAP": 0.11280249804839967,
+      "any_reference": 26,
+      "all_references": 10,
+      "locatable_facts_retrieved": 76,
+      "evidence_status": {
+        "document_beyond_depth": 105,
+        "evidence_retrieved": 9,
+        "document_below_cutoff": 7,
+        "passage_missed": 1
+      },
+      "planned_with_evidence": 7,
+      "recall_vs_baseline": {
+        "better": 0,
+        "worse": 0
+      },
+      "recall_by_type": {
+        "basic": [
+          0.1277,
+          47
+        ],
+        "completeness": [
+          0.3222,
+          2
+        ],
+        "conflicting_info": [
+          0.5,
+          5
+        ],
+        "constrained": [
+          0.0,
+          2
+        ],
+        "intra_document_reasoning": [
+          0.0769,
+          13
+        ],
+        "miscellaneous": [
+          0.1667,
+          6
+        ],
+        "project_related": [
+          0.4136,
+          9
+        ],
+        "semantic": [
+          0.0526,
+          38
+        ]
+      }
+    },
+    "cap-3": {
+      "recall": 0.14234972677595628,
+      "precision": 0.04130236794171221,
+      "MAP": 0.11451231676641513,
+      "any_reference": 26,
+      "all_references": 11,
+      "locatable_facts_retrieved": 61,
+      "evidence_status": {
+        "document_beyond_depth": 105,
+        "evidence_retrieved": 8,
+        "passage_missed": 3,
+        "document_below_cutoff": 6
+      },
+      "planned_with_evidence": 7,
+      "recall_vs_baseline": {
+        "better": 1,
+        "worse": 0
+      },
+      "recall_by_type": {
+        "basic": [
+          0.1277,
+          47
+        ],
+        "completeness": [
+          0.3222,
+          2
+        ],
+        "conflicting_info": [
+          0.5,
+          5
+        ],
+        "constrained": [
+          0.0,
+          2
+        ],
+        "intra_document_reasoning": [
+          0.0769,
+          13
+        ],
+        "miscellaneous": [
+          0.1667,
+          6
+        ],
+        "project_related": [
+          0.4691,
+          9
+        ],
+        "semantic": [
+          0.0526,
+          38
+        ]
+      }
+    },
+    "cap-2": {
+      "recall": 0.14234972677595628,
+      "precision": 0.03582162373145979,
+      "MAP": 0.11451231676641513,
+      "any_reference": 26,
+      "all_references": 11,
+      "locatable_facts_retrieved": 53,
+      "evidence_status": {
+        "document_beyond_depth": 105,
+        "evidence_retrieved": 7,
+        "passage_missed": 4,
+        "document_below_cutoff": 6
+      },
+      "planned_with_evidence": 6,
+      "recall_vs_baseline": {
+        "better": 1,
+        "worse": 0
+      },
+      "recall_by_type": {
+        "basic": [
+          0.1277,
+          47
+        ],
+        "completeness": [
+          0.3222,
+          2
+        ],
+        "conflicting_info": [
+          0.5,
+          5
+        ],
+        "constrained": [
+          0.0,
+          2
+        ],
+        "intra_document_reasoning": [
+          0.0769,
+          13
+        ],
+        "miscellaneous": [
+          0.1667,
+          6
+        ],
+        "project_related": [
+          0.4691,
+          9
+        ],
+        "semantic": [
+          0.0526,
+          38
+        ]
+      }
+    },
+    "cap-1": {
+      "recall": 0.14462659380692167,
+      "precision": 0.02950819672131148,
+      "MAP": 0.11524091421632404,
+      "any_reference": 26,
+      "all_references": 11,
+      "locatable_facts_retrieved": 39,
+      "evidence_status": {
+        "document_beyond_depth": 105,
+        "evidence_retrieved": 6,
+        "passage_missed": 5,
+        "document_below_cutoff": 6
+      },
+      "planned_with_evidence": 5,
+      "recall_vs_baseline": {
+        "better": 3,
+        "worse": 0
+      },
+      "recall_by_type": {
+        "basic": [
+          0.1277,
+          47
+        ],
+        "completeness": [
+          0.3222,
+          2
+        ],
+        "conflicting_info": [
+          0.5,
+          5
+        ],
+        "constrained": [
+          0.0,
+          2
+        ],
+        "intra_document_reasoning": [
+          0.0769,
+          13
+        ],
+        "miscellaneous": [
+          0.1667,
+          6
+        ],
+        "project_related": [
+          0.5,
+          9
+        ],
+        "semantic": [
+          0.0526,
+          38
+        ]
+      }
+    },
+    "content-words-cap-3": {
+      "recall": 0.13825136612021857,
+      "precision": 0.040889279208951336,
+      "MAP": 0.11280249804839967,
+      "any_reference": 26,
+      "all_references": 10,
+      "locatable_facts_retrieved": 59,
+      "evidence_status": {
+        "document_beyond_depth": 105,
+        "evidence_retrieved": 8,
+        "passage_missed": 2,
+        "document_below_cutoff": 7
+      },
+      "planned_with_evidence": 7,
+      "recall_vs_baseline": {
+        "better": 0,
+        "worse": 0
+      },
+      "recall_by_type": {
+        "basic": [
+          0.1277,
+          47
+        ],
+        "completeness": [
+          0.3222,
+          2
+        ],
+        "conflicting_info": [
+          0.5,
+          5
+        ],
+        "constrained": [
+          0.0,
+          2
+        ],
+        "intra_document_reasoning": [
+          0.0769,
+          13
+        ],
+        "miscellaneous": [
+          0.1667,
+          6
+        ],
+        "project_related": [
+          0.4136,
+          9
+        ],
+        "semantic": [
+          0.0526,
+          38
+        ]
+      }
+    }
+  }
+}
