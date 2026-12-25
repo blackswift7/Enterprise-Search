@@ -3,6 +3,7 @@ import unittest
 from unittest.mock import patch
 
 from answer_search import answer_question, answer_request, verify_citation
+from question_planner import plan_question
 
 
 class FakeReader:
@@ -80,8 +81,44 @@ class CitationTests(unittest.TestCase):
 
     def test_unplanned_dependent_question_abstains(self):
         reader = FakeReader([(self.hit, 9.0, 32, 39)])
-        self.assertEqual(answer_request(self.db, reader, "What is the time and how do I renew?", 5.0),
+        self.assertEqual(answer_request(self.db, reader, "What is the time and how do I renew it?", 5.0),
                          {"status": "insufficient_evidence", "answer": None, "citations": []})
+
+    def test_planner_repeats_scope_for_every_part(self):
+        question = "In the access policy, what is the expiry period, and who approves extensions?"
+        self.assertEqual(plan_question(question), [
+            "In the access policy, what is the expiry period?",
+            "In the access policy, who approves extensions?",
+        ])
+
+    def test_planner_resolves_threshold_duration_without_filling_in_a_value(self):
+        question = "In the runbook, what latency threshold triggers escalation, and how long does it need to be sustained?"
+        self.assertEqual(plan_question(question), [
+            "In the runbook, what latency threshold triggers escalation?",
+            "In the runbook, How long must the latency threshold be exceeded to trigger escalation?",
+        ])
+
+    def test_planner_preserves_a_single_question_with_and_in_its_document_name(self):
+        question = "What is the contractor expiry period according to the access and permissions playbook?"
+        self.assertEqual(plan_question(question), [question])
+
+    def test_automatic_plan_abstains_when_one_cited_part_is_missing(self):
+        question = "In the access policy, what is the expiry period, and who approves extensions?"
+        start = self.hit["passage"].index("30 days")
+        observed = []
+
+        def find(_, index, model, part, mode):
+            observed.append(part)
+            return [self.hit] if "expiry" in part else []
+
+        def choose(part, hits):
+            return [(hits[0], 7.0, start, start + len("30 days"))] if hits else []
+
+        reader = FakeReader([])
+        with patch("answer_search.retrieve", side_effect=find), patch.object(reader, "candidates", side_effect=choose):
+            result = answer_request(self.db, reader, question, 5.0)
+        self.assertEqual(observed, plan_question(question))
+        self.assertEqual(result, {"status": "insufficient_evidence", "answer": None, "citations": []})
 
 
 if __name__ == "__main__":
