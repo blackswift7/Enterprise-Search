@@ -141,7 +141,7 @@ Rebuild the pilot database as described in Experiment 2. Combine its six `basic`
 ```powershell
 Get-Content data/pilot-questions.jsonl | Where-Object { ($_ | ConvertFrom-Json).question_type -eq 'basic' } | Set-Content -Encoding utf8 data/answer-eval.jsonl
 Get-Content data/questions.jsonl | Where-Object { ($_ | ConvertFrom-Json).question_type -eq 'info_not_found' } | Add-Content -Encoding utf8 data/answer-eval.jsonl
-uv run --python 3.13 --with fastembed==0.7.4 --with faiss-cpu==1.12.0 answer_search.py evaluate data/pilot-160.sqlite data/answer-eval.jsonl
+uv run --python 3.13 --with fastembed==0.7.4 --with faiss-cpu==1.12.0 answer_search.py evaluate data/pilot-160.sqlite data/answer-eval.jsonl --evidence baseline
 ```
 
 The evaluation verifies each citation against stored passage text and reports whether the cited document is listed in the benchmark references. Correctness and completeness also require comparing the actual answer with the benchmark answer and the cited passage. A valid quote from a relevant document can still answer only part of the question.
@@ -168,7 +168,7 @@ The command withholds the entire answer if any part is missing, below the margin
 ```powershell
 uv run --python 3.13 --with fastembed==0.7.4 --with faiss-cpu==1.12.0 answer_search.py answer data/pilot-160.sqlite "Contractor access and regression sample size" --part "What is the company policy for how long contractor access should last by default before it expires, according to the access and permissions playbook?" --part "In the causal regression investigation handbook, how many requests per slice are needed for high-variance tasks?"
 uv run --python 3.13 --with fastembed==0.7.4 --with faiss-cpu==1.12.0 answer_search.py evaluate data/pilot-160.sqlite multipart_checks.jsonl --single-span-baseline
-uv run --python 3.13 --with fastembed==0.7.4 --with faiss-cpu==1.12.0 answer_search.py evaluate data/pilot-160.sqlite multipart_checks.jsonl
+uv run --python 3.13 --with fastembed==0.7.4 --with faiss-cpu==1.12.0 answer_search.py evaluate data/pilot-160.sqlite multipart_checks.jsonl --evidence baseline
 ```
 
 ### Multipart evaluation
@@ -200,7 +200,7 @@ The comparison uses the 3,000-document Confluence index from Experiment 1. [The 
 ```powershell
 uv run --python 3.13 planner_sample.py
 uv run --python 3.13 --with fastembed==0.7.4 --with faiss-cpu==1.12.0 answer_search.py evaluate data/bench-160.sqlite data/planner-official.jsonl --manual-plan-only
-uv run --python 3.13 --with fastembed==0.7.4 --with faiss-cpu==1.12.0 answer_search.py evaluate data/bench-160.sqlite data/planner-official.jsonl
+uv run --python 3.13 --with fastembed==0.7.4 --with faiss-cpu==1.12.0 answer_search.py evaluate data/bench-160.sqlite data/planner-official.jsonl --evidence baseline
 ```
 
 | Official pilot outcome | Explicit-plan-only baseline | Automatic planner |
@@ -212,6 +212,36 @@ uv run --python 3.13 --with fastembed==0.7.4 --with faiss-cpu==1.12.0 answer_sea
 The complete answer was `qst_0469`. The two cited facts were the normal daytime cafeteria noise range of 45–55 dB and a short-term lunchtime maximum of 65 dB. Both excerpts came from passage 2 of the reference document. We checked both values and their time qualifiers against the reference answer and the cited passage. The first planner version omitted the word “noise” from the follow-up limit question and abstained. Carrying the measured quantity into the second question recovered the missing answer at the same margin. We used this pilot to make that refinement, so the one-answer gain is a development result and needs independent validation.
 
 For an evidence-ablation check, we copied the index and removed just the lunchtime-limit clause from the reference passage. The daytime range was still indexed. The same official question then returned `insufficient_evidence`, a null answer, and no citations. A separate control composed of two standalone questions returned two citations with intact evidence and also withheld the entire response after removing its second source. All 11 automated tests passed.
+
+## Evidence retrieval per question part
+
+[Expanded evidence retrieval](evidence_search.py) runs BM25 for the full part question and again for a focused query with common question words removed. It merges the rankings with 60/40 reciprocal rank fusion, takes up to 12 direct passages with at most three direct hits per document, and adds up to four adjacent passages from those documents. Using nearby passages helps when a chunk ends immediately before a supporting statement. The reader still uses the same 5.0 margin and the response still requires verified evidence for every part. The baseline uses the original ten BM25 passages.
+
+### Previously unused official questions
+
+The comparison uses 29,532 documents and 274,643 passages from Confluence, Fireflies, GitHub, and Jira in [EnterpriseRAG-Bench v1.0.0](https://github.com/onyx-dot-app/EnterpriseRAG-Bench/releases/tag/v1.0.0). Both methods searched this same index. The sampler excludes the earlier answer evaluation questions, requires all labeled reference documents to be available, and uses a stable hash of each question ID to select ten multipart and ten single-part questions before running either method.
+
+Place the official `confluence_slice_0001.zip` through `0002`, `fireflies_slice_0001.zip` through `0003`, `github_slice_0001.zip` through `0002`, and `jira_slice_0001.zip` through `0002` in `data/`. First prepare the dataset, pilot sample, and earlier planner sample as described above. Then run:
+
+```powershell
+uv run --python 3.13 evidence_sample.py
+node search.mjs ingest data/evidence-release.sqlite data/evidence-release-documents.jsonl 160 30
+foreach ($mode in 'baseline', 'expanded') {
+    uv run --python 3.13 --with fastembed==0.7.4 --with faiss-cpu==1.12.0 answer_search.py evaluate data/evidence-release.sqlite data/evidence-holdout.jsonl --evidence $mode
+}
+```
+
+| Outcome | Baseline | Expanded |
+| --- | ---: | ---: |
+| Part queries with at least one labeled question reference in their candidates | 23 / 30 | 24 / 30 |
+| Questions with all labeled references among the candidates for their parts | 16 / 20 | 16 / 20 |
+| Complete, correct multipart answers | 0 / 10 | 0 / 10 |
+| Complete, correct single-part answers | 0 / 10 | 0 / 10 |
+| Incorrect emitted answers | 0 | 1 |
+
+Reference coverage is a retrieval diagnostic. The benchmark labels references per question, so the first row does not establish that the specific passage answers the part. We manually compared the only emitted answer with the reference. For `qst_0083`, expanded retrieval found the labeled reference but the reader selected an excerpt from a different invoice-overcharge incident. The quote existed at the cited offsets, yet it did not answer the question. The complete-answer gain was zero. Baseline retrieval remains the default. The expanded mode is available explicitly for comparison.
+
+For a separate incomplete-evidence check, we reused official question `qst_0469` from the earlier experiment. Expanded retrieval answered both parts on the intact four-source index. We copied the database and removed just the short-term lunchtime limit from the reference passage, retaining the daytime range. Expanded retrieval then returned a null answer and zero citations. This demonstrates abstention in that case, while the unrelated-incident error shows that a valid citation and reader margin can still admit an unsupported answer. All 13 automated tests passed.
 
 ## Next evaluation cycle
 
