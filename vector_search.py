@@ -8,18 +8,21 @@ import sqlite3
 import sys
 import tempfile
 import time
+from collections import defaultdict
 from contextlib import closing
 from pathlib import Path
 
 import faiss
 import numpy as np
 from fastembed import TextEmbedding
+from fastembed.rerank.cross_encoder import TextCrossEncoder
 
 MODEL = "BAAI/bge-small-en-v1.5"
 DIMENSIONS = 384
 TOP_K = 10
 CANDIDATES = 40
 RRF_K = 60
+RERANKER = "Xenova/ms-marco-MiniLM-L-6-v2"
 
 
 def open_db(path):
@@ -91,26 +94,40 @@ def semantic(index, model, question, limit):
     return [int(value) for value in ids[0] if value >= 0]
 
 
-def fuse(*rankings):
+def fuse(lexical_ids, semantic_ids, lexical_weight=0.5, limit=TOP_K):
     scores = {}
-    for ranking in rankings:
+    for ranking, weight in ((lexical_ids, lexical_weight), (semantic_ids, 1 - lexical_weight)):
+        if weight == 0:
+            continue
         for rank, passage_id in enumerate(ranking, start=1):
-            scores[passage_id] = scores.get(passage_id, 0) + 1 / (RRF_K + rank)
-    return sorted(scores, key=lambda passage_id: (-scores[passage_id], passage_id))[:TOP_K]
+            scores[passage_id] = scores.get(passage_id, 0) + weight / (RRF_K + rank)
+    return sorted(scores, key=lambda passage_id: (-scores[passage_id], passage_id))[:limit]
 
 
-def retrieve(db, index, model, question, mode):
+def retrieve(db, index, model, question, mode, *, lexical_weight=0.5,
+             reranker=None, rerank_depth=0, rerank_times=None):
+    limit = rerank_depth or TOP_K
     if mode == "lexical":
-        ids = lexical(db, question, TOP_K)
+        ids = lexical(db, question, limit)
     elif mode == "semantic":
-        ids = semantic(index, model, question, TOP_K)
+        ids = semantic(index, model, question, limit)
     else:
-        ids = fuse(lexical(db, question, CANDIDATES),
-                   semantic(index, model, question, CANDIDATES))
+        candidate_count = max(CANDIDATES, limit)
+        ids = fuse(lexical(db, question, candidate_count),
+                   semantic(index, model, question, candidate_count), lexical_weight, limit)
     fields = ("doc_id", "source_type", "title", "passage", "ordinal")
-    return [dict(zip(fields, db.execute(
+    hits = [dict(zip(fields, db.execute(
         "SELECT doc_id, source_type, title, passage, ordinal FROM passages WHERE rowid=?",
         (passage_id,)).fetchone())) for passage_id in ids]
+    if reranker and hits:
+        start = time.perf_counter()
+        texts = [f'{hit["title"]}\n{hit["passage"]}' for hit in hits]
+        scores = list(reranker.rerank(question, texts, batch_size=8))
+        hits = [hit for _, hit in sorted(zip(scores, hits, strict=True),
+                                         key=lambda pair: pair[0], reverse=True)]
+        if rerank_times is not None:
+            rerank_times.append((time.perf_counter() - start) * 1000)
+    return hits[:TOP_K]
 
 
 def quality(hits, expected):
@@ -129,31 +146,45 @@ def summarize(scores):
     return dict(zip(names, np.mean(scores, axis=0).tolist())) if scores else dict.fromkeys(names)
 
 
-def evaluate(db, index, model, path, mode):
+def latency(times):
+    ordered = sorted(times)
+    return {f"p{p}": ordered[math.ceil(len(ordered) * p / 100) - 1] if ordered else None
+            for p in (50, 95, 99)}
+
+
+def evaluate(db, index, model, path, mode, *, lexical_weight, reranker, rerank_depth):
     with path.open(encoding="utf-8") as file:
         rows = [json.loads(line) for line in file if line.strip()]
     if not rows:
         raise ValueError("No evaluation questions")
     coverage = {row[0] for row in db.execute("SELECT id FROM indexed_documents")}
     full_scores, scores, times = [], [], []
+    category_scores = defaultdict(list)
+    rerank_times = []
+    options = dict(lexical_weight=lexical_weight, reranker=reranker, rerank_depth=rerank_depth)
     # Exclude model startup and one warm-up query from per-request timings.
-    retrieve(db, index, model, rows[0]["question"], mode)
+    retrieve(db, index, model, rows[0]["question"], mode, **options)
     for row in rows:
         start = time.perf_counter()
-        hits = retrieve(db, index, model, row["question"], mode)
+        hits = retrieve(db, index, model, row["question"], mode, rerank_times=rerank_times, **options)
         times.append((time.perf_counter() - start) * 1000)
         expected = set(row.get("expected_doc_ids") or [])
         if expected:
             score = quality(hits, expected)
             scores.append(score)
+            category_scores[row.get("question_type") or "unknown"].append(score)
             if expected <= coverage:
                 full_scores.append(score)
-    times.sort()
     return {
         "mode": mode, "questions": len(rows), "scored": len(scores),
+        "lexicalWeight": lexical_weight if mode == "hybrid" else None,
+        "reranker": RERANKER if reranker else None, "rerankDepth": rerank_depth,
         "fullyCovered": len(full_scores), "all": summarize(scores),
         "covered": summarize(full_scores),
-        "retrievalMs": {f"p{p}": times[math.ceil(len(times) * p / 100) - 1] for p in (95, 99)},
+        "byQuestionType": {category: {"scored": len(values), **summarize(values)}
+                           for category, values in sorted(category_scores.items())},
+        "retrievalMs": latency(times),
+        "rerankingMs": latency(rerank_times) if reranker else None,
     }
 
 
@@ -164,9 +195,15 @@ def main():
     parser.add_argument("input", nargs="?")
     parser.add_argument("--mode", choices=("lexical", "semantic", "hybrid"), default="lexical")
     parser.add_argument("--threads", type=int, default=2)
+    parser.add_argument("--lexical-weight", type=float, default=0.5)
+    parser.add_argument("--rerank-depth", type=int, default=0)
     args = parser.parse_args()
     if args.threads < 1:
         parser.error("--threads must be positive")
+    if not 0 <= args.lexical_weight <= 1:
+        parser.error("--lexical-weight must be between zero and one")
+    if args.rerank_depth != 0 and args.rerank_depth < TOP_K:
+        parser.error("--rerank-depth must be zero or at least ten")
     if args.command != "build" and not args.input:
         parser.error("search needs a query and evaluate needs a questions file")
 
@@ -174,6 +211,10 @@ def main():
     model = None
     if args.command == "build" or args.mode != "lexical":
         model = TextEmbedding(MODEL, cache_dir="data/model-cache", threads=args.threads)
+    reranker = None
+    if args.command != "build" and args.rerank_depth:
+        reranker = TextCrossEncoder(RERANKER, cache_dir="data/model-cache", threads=args.threads)
+    options = dict(lexical_weight=args.lexical_weight, reranker=reranker, rerank_depth=args.rerank_depth)
     vector_path = args.database.with_suffix(".vectors.sqlite")
     with closing(open_db(args.database)) as db:
         if args.command == "build":
@@ -181,9 +222,9 @@ def main():
         else:
             index = load_index(vector_path, args.database) if model else None
             if args.command == "search":
-                result = retrieve(db, index, model, args.input, args.mode)
+                result = retrieve(db, index, model, args.input, args.mode, **options)
             else:
-                result = evaluate(db, index, model, Path(args.input), args.mode)
+                result = evaluate(db, index, model, Path(args.input), args.mode, **options)
     print(json.dumps(result, indent=2))
 
 
