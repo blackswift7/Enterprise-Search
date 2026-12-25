@@ -127,7 +127,7 @@ uv run --python 3.13 --with fastembed==0.7.4 --with faiss-cpu==1.12.0 vector_sea
 
 The answer command uses the default BM25 retriever and reads up to ten passages with a quantized [RoBERTa Base SQuAD2 reader](https://huggingface.co/onnx-community/roberta-base-squad2-ONNX), pinned to revision `6d1aeed`. The reader estimates both the best answer span and a no-answer score for each passage. The difference is an uncalibrated score, not a probability. The threshold is configurable through `--min-margin`.
 
-The reader selects character offsets. The application copies the exact text at those offsets and attaches the document ID, title, source type, passage number, and the original passage. Before returning an answer, it re-reads the passage from SQLite and verifies the quote, offsets, and source metadata. Blank questions, empty retrieval results, invalid citations, and weak evidence return `insufficient_evidence` with a null answer and an empty citation list. Answers are single extracts, so the reader can return only part of a multipart answer. It does not merge evidence across passages or resolve conflicting source versions.
+The reader selects character offsets. The application copies the exact text at those offsets and attaches the document ID, title, source type, passage number, and the original passage. Before returning an answer, it re-reads the passage from SQLite and verifies the quote, offsets, and source metadata. Blank questions, empty retrieval results, invalid citations, and weak evidence return `insufficient_evidence` with a null answer and an empty citation list. The reader does not resolve conflicting source versions.
 
 ```powershell
 uv run --python 3.13 --with fastembed==0.7.4 --with faiss-cpu==1.12.0 answer_search.py answer data/pilot-160.sqlite "How long does contractor access last by default?"
@@ -158,6 +158,34 @@ Both emitted citations matched the stored text at the cited offsets and used the
 The default margin is 5.0. In the threshold inspection, a margin of 4.0 would have admitted "weekdays" for `qst_0128`, which also asks for the hours. At zero, a heading that omitted both requested latency details would have been accepted for `qst_0025`. We retained 5.0 to favor abstention. The observed answer coverage is low (2 of 11 answerable questions across both sets). The inspection used the same pilot and does not establish a safe threshold for other corpora.
 
 The four automated tests cover exact extraction, citation tampering, altered answers, and abstention on weak, invalid, or empty evidence. The 26-question official pilot had a local P95 of 3.45 seconds and P99 of 3.49 seconds, including retrieval, span selection, and result construction. Citation auditing in the evaluation and model startup are outside those timings. With this small evaluation, the results do not estimate production tail latency or corpus-wide factuality.
+
+## Multipart answers
+
+Give the answer command two to eight standalone question parts by repeating `--part`, or enter multiple standalone questions ending in question marks. Use the `parts` array for benchmark rows. Each part should repeat any entity or qualifier needed to understand it. The system retrieves and scores evidence separately for each part at the same default margin of 5.0. It assembles numbered excerpts only after all required parts pass the stored-source check. Each part includes its own citation reference, and the cited passages may come from different documents.
+
+The command withholds the entire answer if any part is missing, below the margin, or fails verification. For a dependent compound clause such as “and how long,” the command abstains when it detects the pattern and has no explicit part plan. It does not infer a comprehensive plan for arbitrary wording. The caller needs to supply every requirement, including exceptions and conditions. Citations prove the provenance of each excerpt, while correctness still depends on whether each excerpt answers its part.
+
+```powershell
+uv run --python 3.13 --with fastembed==0.7.4 --with faiss-cpu==1.12.0 answer_search.py answer data/pilot-160.sqlite "Contractor access and regression sample size" --part "What is the company policy for how long contractor access should last by default before it expires, according to the access and permissions playbook?" --part "In the causal regression investigation handbook, how many requests per slice are needed for high-variance tasks?"
+uv run --python 3.13 --with fastembed==0.7.4 --with faiss-cpu==1.12.0 answer_search.py evaluate data/pilot-160.sqlite multipart_checks.jsonl --single-span-baseline
+uv run --python 3.13 --with fastembed==0.7.4 --with faiss-cpu==1.12.0 answer_search.py evaluate data/pilot-160.sqlite multipart_checks.jsonl
+```
+
+### Multipart evaluation
+
+The [controlled checks](multipart_checks.jsonl) combine independently answerable facts from the same 79-document pilot. We compared the original one-span reader on the whole question with the new reader given standalone part questions. Both used the same index, model, and 5.0 margin. The plans and expected answers are in the fixture. The plans are supplied evaluation inputs rather than outputs from an automatic decomposition model. A full success required every requested fact and its correct source.
+
+| Evaluation group | Questions | Complete, correct baseline answers | Complete, correct multipart answers | Multipart abstentions |
+| --- | ---: | ---: | ---: | ---: |
+| Constructed questions with complete evidence | 3 | 0 | 3 | 0 |
+| Constructed questions with one unsupported requirement | 2 | 0 | 0 | 2 |
+| Original official multipart probes | 2 | 0 | 0 | 2 |
+
+All seven emitted part citations matched the stored excerpts and were checked against the requested facts. For example, `multi-01` returned "30 days" from the entitlements playbook and "500" from the Causal Regression Investigation Handbook. In an additional ablation, we copied the pilot SQLite index, removed the handbook and all its passages, and ran `multi-01` again. The contractor passage was still available. The response abstained with a null answer and zero citations.
+
+We also repeated the previous 26-question official pilot with explicit plans for `qst_0025` and `qst_0102`. The total remained one correct answer among six answerable questions and 20 abstentions among twenty Info Not Found questions. The two official probes still had required parts below the margin. A lower margin would have admitted a misleading "30 days" answer for a deliberately unsupported contractor qualifier in a separate diagnostic check. Keep the existing margin while improving retrieval and reading for individual parts. The three gains are results on controlled cases, not a benchmark-wide accuracy estimate.
+
+The unit suite also checks that the two-part result has two document citations and that an invalid second citation suppresses the entire response.
 
 ## Next evaluation cycle
 
