@@ -3,6 +3,7 @@ import unittest
 from unittest.mock import patch
 
 from answer_search import answer_question, answer_request, verify_citation
+from evidence_search import expanded_evidence, focused_query
 from question_planner import plan_question
 
 
@@ -126,6 +127,26 @@ class CitationTests(unittest.TestCase):
             result = answer_request(self.db, reader, question, 5.0)
         self.assertEqual(observed, plan_question(question))
         self.assertEqual(result, {"status": "insufficient_evidence", "answer": None, "citations": []})
+
+
+class EvidenceSearchTests(unittest.TestCase):
+    def test_focus_keeps_identifiers_and_content_words(self):
+        self.assertEqual(focused_query("What is the SUP-991234 rollback policy?"),
+                         "sup 991234 rollback policy")
+
+    def test_neighbors_stay_in_the_same_document_and_exclude_duplicates(self):
+        with sqlite3.connect(":memory:") as db:
+            db.execute("CREATE TABLE passages (doc_id, source_type, title, passage, ordinal)")
+            db.executemany("INSERT INTO passages VALUES (?, ?, ?, ?, ?)", [
+                ("previous", "wiki", "Previous", "Unrelated content", 1),
+                ("wanted", "wiki", "Policy", "Rollback requirements", 1),
+                ("wanted", "wiki", "Policy", "Approval details", 2),
+                ("next", "wiki", "Next", "Different document", 1),
+            ])
+            with patch("evidence_search.lexical", side_effect=[[2], [2]]):
+                hits = expanded_evidence(db, "What are the rollback requirements?")
+        self.assertEqual([(hit["doc_id"], hit["ordinal"]) for hit in hits],
+                         [("wanted", 1), ("wanted", 2)])
 
 
 if __name__ == "__main__":
