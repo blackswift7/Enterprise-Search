@@ -1,6 +1,6 @@
 # Enterprise Search
 
-Enterprise Search is a retrieval project for question answering over simulated internal company documents. It uses [EnterpriseRAG-Bench](https://huggingface.co/datasets/onyx-dot-app/EnterpriseRAG-Bench), which models the fictional company Redwood Inference. The current program returns evidence with its source type, document title, document ID, and passage number. Answer generation and citation validation are later stages.
+Enterprise Search answers questions over simulated internal company documents. It uses [EnterpriseRAG-Bench](https://huggingface.co/datasets/onyx-dot-app/EnterpriseRAG-Bench), which models the fictional company Redwood Inference. The answer command either returns an extract with a verified citation or abstains.
 
 ## Run locally
 
@@ -123,6 +123,42 @@ foreach ($depth in 10, 20) {
 uv run --python 3.13 --with fastembed==0.7.4 --with faiss-cpu==1.12.0 vector_search.py evaluate data/pilot-160.sqlite data/pilot-questions.jsonl --mode hybrid --lexical-weight 0.75 --rerank-depth 20 --threads 4
 ```
 
+## Cited answers and abstention
+
+The answer command uses the default BM25 retriever and reads up to ten passages with a quantized [RoBERTa Base SQuAD2 reader](https://huggingface.co/onnx-community/roberta-base-squad2-ONNX), pinned to revision `6d1aeed`. The reader estimates both the best answer span and a no-answer score for each passage. The difference is an uncalibrated score, not a probability. The threshold is configurable through `--min-margin`.
+
+The reader selects character offsets. The application copies the exact text at those offsets and attaches the document ID, title, source type, passage number, and the original passage. Before returning an answer, it re-reads the passage from SQLite and verifies the quote, offsets, and source metadata. Blank questions, empty retrieval results, invalid citations, and weak evidence return `insufficient_evidence` with a null answer and an empty citation list. Answers are single extracts, so the reader can return only part of a multipart answer. It does not merge evidence across passages or resolve conflicting source versions.
+
+```powershell
+uv run --python 3.13 --with fastembed==0.7.4 --with faiss-cpu==1.12.0 answer_search.py answer data/pilot-160.sqlite "How long does contractor access last by default?"
+uv run --python 3.13 --with fastembed==0.7.4 --with faiss-cpu==1.12.0 python -m unittest -v test_answer_search
+```
+
+### Answer evaluation
+
+Rebuild the pilot database as described in Experiment 2. Combine its six `basic` questions with all twenty official `info_not_found` questions. Run the same reader and retrieval pipeline for both groups.
+
+```powershell
+Get-Content data/pilot-questions.jsonl | Where-Object { ($_ | ConvertFrom-Json).question_type -eq 'basic' } | Set-Content -Encoding utf8 data/answer-eval.jsonl
+Get-Content data/questions.jsonl | Where-Object { ($_ | ConvertFrom-Json).question_type -eq 'info_not_found' } | Add-Content -Encoding utf8 data/answer-eval.jsonl
+uv run --python 3.13 --with fastembed==0.7.4 --with faiss-cpu==1.12.0 answer_search.py evaluate data/pilot-160.sqlite data/answer-eval.jsonl
+```
+
+The evaluation verifies each citation against stored passage text and reports whether the cited document is listed in the benchmark references. Correctness and completeness also require comparing the actual answer with the benchmark answer and the cited passage. A valid quote from a relevant document can still answer only part of the question.
+
+| Evaluation set | Questions | Answered | Abstained | Correct among answered |
+| --- | ---: | ---: | ---: | ---: |
+| Official Basic, fully covered by the pilot | 6 | 1 | 5 | 1/1 |
+| Official Info Not Found | 20 | 0 | 20 | — |
+| Focused single-fact questions drawn from pilot documents | 5 | 1 | 4 | 1/1 |
+| Near-match questions with a missing qualifier | 2 | 0 | 2 | — |
+
+Both emitted citations matched the stored text at the cited offsets and used the expected document. Manual comparison with the source confirmed both facts. The official contractor question (`qst_0016`) returned "30 days" from passage 4 of the entitlements playbook. The focused high-variance sample-size question (`focused-04`) returned "500" from passage 5 of the Causal Regression Investigation Handbook, which specifies 500 requests per slice. The focused checks are available in [answer_checks.jsonl](answer_checks.jsonl). To rerun them, pass that file to the evaluate command in place of the official questions file.
+
+The default margin is 5.0. In the threshold inspection, a margin of 4.0 would have admitted "weekdays" for `qst_0128`, which also asks for the hours. At zero, a heading that omitted both requested latency details would have been accepted for `qst_0025`. We retained 5.0 to favor abstention. The observed answer coverage is low (2 of 11 answerable questions across both sets). The inspection used the same pilot and does not establish a safe threshold for other corpora.
+
+The four automated tests cover exact extraction, citation tampering, altered answers, and abstention on weak, invalid, or empty evidence. The 26-question official pilot had a local P95 of 3.45 seconds and P99 of 3.49 seconds, including retrieval, span selection, and result construction. Citation auditing in the evaluation and model startup are outside those timings. With this small evaluation, the results do not estimate production tail latency or corpus-wide factuality.
+
 ## Next evaluation cycle
 
-Repeat on mixed sources with broader reference coverage and an untouched evaluation split. Hold the retrieval method fixed when comparing chunkers and hold the chunker fixed when comparing search modes. Compare quality, index size, and latency before changing the default. Verify source IDs against returned evidence and measure whether cited text supports each answer claim. Include unanswerable and conflicting-evidence questions in the factuality evaluation. Measure end-to-end P95/P99 under concurrent traffic after deploying a demo.
+Repeat on mixed sources with broader reference coverage and an untouched evaluation split. Include conflicting-evidence questions and expand factuality review beyond the single-span baseline. Measure end-to-end P95/P99 under concurrent traffic after deploying a demo.
