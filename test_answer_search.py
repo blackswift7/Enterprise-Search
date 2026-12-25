@@ -8,6 +8,7 @@ from answer_completeness import comparison_part_supported, time_comparison_parts
 from answer_verifier import case_context_matches, matching_approval_scope, verified_candidates
 from evidence_search import expanded_evidence, focused_query
 from question_planner import plan_question
+from time_evidence import find_time_evidence, slot_matches, time_evidence_plan
 
 
 class FakeReader:
@@ -246,6 +247,31 @@ class CompletenessTests(unittest.TestCase):
         result = {"answer": "10 ms", "citations": [{"passage": passage, "start": start, "end": start + 5}]}
         self.assertFalse(comparison_part_supported("What is the wait for the hosted tier?", result))
         self.assertTrue(comparison_part_supported("What is the wait for the dedicated tier?", result))
+
+
+class TargetedTimeEvidenceTests(unittest.TestCase):
+    def test_tier_values_are_bound_to_their_own_labels(self):
+        hit = {"passage": "Set the default to 10ms for Dedicated and 5ms for Hosted."}
+        self.assertEqual([value for value, _, _ in slot_matches(hit, "Hosted", False)], ["5ms"])
+        self.assertEqual([value for value, _, _ in slot_matches(hit, "Dedicated", False)], ["10ms"])
+
+    def test_archive_quote_keeps_the_condition_and_ignores_the_age_cutoff(self):
+        text = "Snapshots older than 7 days may be kept in cold archive for 90 days if pinned."
+        matches = list(slot_matches({"passage": text}, "cold archive", True))
+        self.assertEqual(matches, [("90 days", 0, len(text))])
+
+    def test_in_memory_cache_label_can_be_split_by_the_sentence(self):
+        text = "Local ephemeral cache: snapshots are kept in-memory for 30s."
+        matches = list(slot_matches({"passage": text}, "in-memory cache", True))
+        self.assertEqual(matches, [("30s", 0, len(text))])
+
+    def test_missing_tier_withholds_the_entire_comparison(self):
+        question = "What is the default wait time, and how does it differ between hosted and dedicated tiers?"
+        plan = time_evidence_plan(question)
+        hit = dict(doc_id="policy", title="Default wait time by tier",
+                   passage="The wait is 5ms for Hosted.", ordinal=1)
+        with patch("time_evidence.expanded_evidence", return_value=[hit]):
+            self.assertIsNone(find_time_evidence(None, question, plan))
 
 
 if __name__ == "__main__":
