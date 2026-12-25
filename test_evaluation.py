@@ -1,9 +1,11 @@
 import json
 import sqlite3
+import tempfile
 import unittest
 from contextlib import closing
 from pathlib import Path
 
+from document_search import boost_by_document, build, companion_path, ranked_documents
 from evidence_removal import NoReader, remove_text, run_case
 from retrieval_baseline import cap_per_document, diagnose, fact_located, required_facts, terms
 from split_benchmark import DOCUMENTED_IDS, possible_selection, stable_order
@@ -49,6 +51,32 @@ class RetrievalDiagnosisTests(unittest.TestCase):
         self.assertEqual(diagnose(row, {"a"}, [wrong], [wrong, good], gold), "passage_missed")
         self.assertEqual(diagnose(row, {"a"}, [good], [good], gold), "evidence_retrieved")
         self.assertEqual(diagnose(row, {"a"}, [wrong], [wrong], [terms(wrong["passage"])]), "support_unknown")
+
+
+class DocumentSearchTests(unittest.TestCase):
+    def test_document_rank_moves_its_passages_up(self):
+        hits = [{"doc_id": name, "n": n} for n, name in enumerate("abcb")]
+        self.assertEqual([hit["n"] for hit in boost_by_document(hits, ["b"])], [1, 3, 0, 2])
+        self.assertEqual(boost_by_document(hits, []), hits)
+
+    def test_whole_document_beats_scattered_partial_matches(self):
+        with tempfile.TemporaryDirectory() as folder:
+            database, corpus = Path(folder) / "index.sqlite", Path(folder) / "documents.jsonl"
+            texts = {"spread": "alpha intro. " + "filler " * 5 + "beta detail. gamma note.",
+                     "partial": "alpha alpha only", "other": "unrelated text"}
+            rows = [{"doc_id": name, "title": "", "content": text} for name, text in texts.items()]
+            corpus.write_text("\n".join(map(json.dumps, rows)), encoding="utf-8")
+            with closing(sqlite3.connect(database)) as db:
+                db.execute("CREATE TABLE indexed_documents (id TEXT PRIMARY KEY)")
+                db.executemany("INSERT INTO indexed_documents VALUES (?)", [(name,) for name in texts])
+                db.commit()
+            self.assertEqual(build(database, corpus)["documents"], 3)
+            with closing(sqlite3.connect(companion_path(database))) as companion:
+                self.assertEqual(ranked_documents(companion, "alpha beta gamma"), ["spread", "partial"])
+                self.assertEqual(ranked_documents(companion, ""), [])
+            corpus.write_text(json.dumps(rows[0]), encoding="utf-8")
+            with self.assertRaises(ValueError):
+                build(database, corpus)
 
 
 class EvidenceRemovalTests(unittest.TestCase):

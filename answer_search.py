@@ -25,6 +25,7 @@ MIN_MARGIN = 5.0
 MAX_INPUT_TOKENS = 512
 MAX_QUESTION_TOKENS = 128
 MAX_ANSWER_TOKENS = 40
+DEFAULT_EVIDENCE = "content-words"
 NO_ANSWER = {"status": "insufficient_evidence", "answer": None, "citations": []}
 MAX_PARTS = 8
 DEPENDENT_PART = re.compile(r"(?:\band\b|;)\s+(?:what|which|who|when|where|why|how|whether)\b",
@@ -96,7 +97,7 @@ def cited_answer(hit, start, end):
     return {"status": "answered", "answer": quote, "citations": [citation]}
 
 
-def answer_question(db, reader, question, margin, *, evidence="baseline", verifier=None, completeness=False):
+def answer_question(db, reader, question, margin, *, evidence=DEFAULT_EVIDENCE, verifier=None, completeness=False):
     if not question.strip():
         return dict(NO_ANSWER)
     # Content-word search changes only the query. The reader still sees the whole question.
@@ -140,7 +141,7 @@ def multipart_result(parts, citations):
     return {"status": "answered", "answer": answer, "parts": parts, "citations": citations}
 
 
-def answer_request(db, reader, question, margin, parts=None, *, automatic=True, evidence="baseline",
+def answer_request(db, reader, question, margin, parts=None, *, automatic=True, evidence=DEFAULT_EVIDENCE,
                    verifier=None, completeness=False, time_evidence=False):
     """Return all required answers with citations, or withhold the whole response."""
     plan = time_evidence_plan(question) if time_evidence and automatic and parts is None else None
@@ -198,14 +199,14 @@ def answer_request(db, reader, question, margin, parts=None, *, automatic=True, 
 
 
 def evaluate(db, reader, path, margin, *, single_span_baseline=False, manual_plan_only=False,
-             evidence="baseline", verifier=None, completeness=False, time_evidence=False):
+             evidence=DEFAULT_EVIDENCE, verifier=None, completeness=False, time_evidence=False):
     with path.open(encoding="utf-8") as file:
         questions = [json.loads(line) for line in file if line.strip()]
     if not questions:
         raise ValueError("No evaluation questions")
     def run(row):
         if single_span_baseline:
-            result = answer_question(db, reader, row["question"], margin)
+            result = answer_question(db, reader, row["question"], margin, evidence="baseline")
             return result if verify_citation(db, result) else dict(NO_ANSWER)
         return answer_request(db, reader, row["question"], margin, row.get("parts"),
                               automatic=not manual_plan_only, evidence=evidence, verifier=verifier,
@@ -267,8 +268,8 @@ def main():
                         help="Evaluate the original one-span pipeline without a part plan")
     parser.add_argument("--manual-plan-only", action="store_true",
                         help="Evaluate the previous pipeline without automatic decomposition")
-    parser.add_argument("--evidence", choices=("baseline", "content-words", "expanded"), default="baseline",
-                        help="Use the original BM25 window, drop function words from it, or expand it")
+    parser.add_argument("--evidence", choices=("baseline", "content-words", "expanded"), default=DEFAULT_EVIDENCE,
+                        help="Search with every question word, with content words only, or with expanded evidence")
     parser.add_argument("--verify-evidence", action="store_true",
                         help="Check case references and confirm each answer with a second reader")
     parser.add_argument("--check-completeness", action="store_true",

@@ -10,6 +10,7 @@ from pathlib import Path
 
 from answer_search import MIN_MARGIN, EvidenceReader, answer_request
 from answer_verifier import VERIFIER_MODEL, VERIFIER_REVISION
+from evidence_search import focused_query
 from vector_search import open_db, retrieve
 
 ROOT = Path(__file__).resolve().parent
@@ -28,7 +29,7 @@ class BadRequest(ValueError):
 def closest_documents(db, question):
     """List the best keyword matches so a reader can see what was searched."""
     documents = {}
-    for hit in retrieve(db, None, None, question, "lexical"):
+    for hit in retrieve(db, None, None, focused_query(question), "lexical"):
         documents.setdefault(hit["doc_id"], hit)
     return list(documents.values())[:CLOSEST_DOCUMENTS]
 

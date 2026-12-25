@@ -78,7 +78,7 @@ class CitationTests(unittest.TestCase):
         reader = FakeReader([])
 
         def find(_, index, model, question, mode):
-            return [self.hit] if question == parts[0] else [second]
+            return [self.hit] if question == focused_query(parts[0]) else [second]
 
         def choose(question, hits):
             text = "30 days" if question == parts[0] else "500 requests"
@@ -138,7 +138,7 @@ class CitationTests(unittest.TestCase):
         reader = FakeReader([])
         with patch("answer_search.retrieve", side_effect=find), patch.object(reader, "candidates", side_effect=choose):
             result = answer_request(self.db, reader, question, 5.0)
-        self.assertEqual(observed, plan_question(question))
+        self.assertEqual(observed, [focused_query(part) for part in plan_question(question)])
         self.assertEqual(result, {"status": "insufficient_evidence", "answer": None, "citations": []})
 
 

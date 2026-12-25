@@ -11,6 +11,7 @@ from contextlib import closing
 from pathlib import Path
 from time import perf_counter
 
+from document_search import boost_by_document, companion_path, ranked_documents
 from evidence_search import QUERY_WORDS, focused_query
 from question_planner import plan_question
 from split_benchmark import load_split
@@ -60,12 +61,22 @@ STRATEGIES = {
     "cap-2": ("full", 2),
     "cap-1": ("full", 1),
     "content-words-cap-3": ("focused", 3),
+    "documents": ("documents", None),
 }
+DEFAULT_STRATEGIES = [name for name in STRATEGIES if name != "documents"]
 
 
 def ranked(db, query):
     return [dict(zip(FIELDS, db.execute("SELECT doc_id, ordinal, passage FROM passages WHERE rowid=?",
                                         (rowid,)).fetchone())) for rowid in lexical(db, query, DEPTH)]
+
+
+def search_pool(db, companion, form, question):
+    if form == "full":
+        return ranked(db, question)
+    query = focused_query(question)
+    hits = ranked(db, query)
+    return boost_by_document(hits, ranked_documents(companion, query)) if form == "documents" else hits
 
 
 def diagnose(row, expected, hits, pool, gold_passages):
@@ -83,9 +94,9 @@ def diagnose(row, expected, hits, pool, gold_passages):
     return "evidence_retrieved"
 
 
-def evaluate(db, rows, names):
+def evaluate(db, rows, names, companion=None):
     collected = {name: dict(scores=[], hit=0, full=0, facts=0, ready=0, stages=Counter(), by_type={}) for name in names}
-    query_times = {"full": [], "focused": []}
+    query_times = {"full": [], "focused": [], "documents": []}
     locatable_total = fact_total = scored = unplanned = 0
     details = []
     for row in rows:
@@ -97,7 +108,7 @@ def evaluate(db, rows, names):
         # Alternate the order so neither query form always benefits from cached pages.
         for form in sorted({STRATEGIES[name][0] for name in names}, reverse=bool(scored % 2)):
             start = perf_counter()
-            pools[form] = ranked(db, row["question"] if form == "full" else focused_query(row["question"]))
+            pools[form] = search_pool(db, companion, form, row["question"])
             query_times[form].append((perf_counter() - start) * 1000)
         marks = ",".join("?" * len(expected))
         gold = [terms(text) for text, in db.execute(
@@ -161,7 +172,8 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("database", type=Path)
     parser.add_argument("--split", choices=("regression", "development", "test"), default="development")
-    parser.add_argument("--strategies", nargs="+", choices=STRATEGIES, default=list(STRATEGIES))
+    parser.add_argument("--strategies", nargs="+", choices=STRATEGIES, default=DEFAULT_STRATEGIES,
+                        help="documents also needs the index built by document_search.py")
     parser.add_argument("--details", type=Path, help="Write per-question results. Not allowed for test.")
     args = parser.parse_args()
     if args.split == "test" and args.details:
@@ -169,7 +181,11 @@ def main():
     rows = load_split(args.split)
     with closing(open_db(args.database)) as db:
         index_references(db, rows)
-        result = evaluate(db, rows, args.strategies)
+        if "documents" in args.strategies:
+            with closing(open_db(companion_path(args.database))) as companion:
+                result = evaluate(db, rows, args.strategies, companion)
+        else:
+            result = evaluate(db, rows, args.strategies)
     details = result.pop("details")
     if args.details:
         args.details.write_text(json.dumps(details, indent=1) + "\n", encoding="utf-8")

@@ -19,7 +19,7 @@ Open http://127.0.0.1:8000. Select a source under an answer to see its passage w
 - **API.** `POST /api/ask` takes `{"question": "..."}` and returns the status, answer, citations, and elapsed time. Unusable input returns 400. An index or model failure returns 503 without an answer.
 - **Limits.** The server accepts connections only from the same computer. It has no login or document access control, so do not use it with real company data. Questions are not logged.
 
-In a 16-question check written with these documents, the demo answered ten questions correctly and abstained on five that the documents do not answer. It also abstained on "Who approves hotfixes?", which they do answer. This small check shows how the demo behaves. It does not estimate accuracy on larger collections, where the benchmark results below show much lower answer coverage.
+In a 16-question check written with these documents, the demo answered nine questions correctly and abstained on five that the documents do not answer. It also abstained on "Who approves hotfixes?" and "When do vendor support accounts expire?", which they do answer. In the second case the two readers chose "72 hours" and "after 72 hours", and the verifier requires identical text. This small check shows how the demo behaves. It does not estimate accuracy on larger collections, where the benchmark results below show much lower answer coverage.
 
 ## Run locally
 
@@ -144,7 +144,7 @@ uv run --python 3.13 --with fastembed==0.7.4 --with faiss-cpu==1.12.0 vector_sea
 
 ## Cited answers and abstention
 
-The answer command uses the default BM25 retriever and reads up to ten passages with a quantized [RoBERTa Base SQuAD2 reader](https://huggingface.co/onnx-community/roberta-base-squad2-ONNX), pinned to revision `6d1aeed`. The reader estimates both the best answer span and a no-answer score for each passage. The difference is an uncalibrated score, not a probability. The threshold is configurable through `--min-margin`.
+The answer command uses BM25 with content words only. Function words such as "the" and "which" are dropped from the search and kept for the reader. The answer experiments below were recorded before this became the default, so add `--evidence baseline` to reproduce them. The command reads up to ten passages with a quantized [RoBERTa Base SQuAD2 reader](https://huggingface.co/onnx-community/roberta-base-squad2-ONNX), pinned to revision `6d1aeed`. The reader estimates both the best answer span and a no-answer score for each passage. The difference is an uncalibrated score, not a probability. The threshold is configurable through `--min-margin`.
 
 The reader selects character offsets. The application copies the exact text at those offsets and attaches the document ID, title, source type, passage number, and the original passage. Before returning an answer, it re-reads the passage from SQLite and verifies the quote, offsets, and source metadata. Blank questions, empty retrieval results, invalid citations, and weak evidence return `insufficient_evidence` with a null answer and an empty citation list. The reader does not resolve conflicting source versions.
 
@@ -372,6 +372,63 @@ The new North America versus Europe/Asia-Pacific question (`qst_0221`) still abs
 The two development gains were `qst_0068` (5 ms for Hosted and 10 ms for Dedicated) and `qst_0040` (30 seconds in memory, seven days in the indexed store, and 90 days in cold archive when pinned). The latter includes the archive condition. We checked all five citations against the cited passages and the official answers. These cases informed the matching rules, so their gains are regression results.
 
 In two separate one-document controls, the intact evidence returned complete answers. Removing only the Hosted value or only the 90-day archive value led to a null answer and zero citations, while the other requested values remained indexed. All 24 automated tests passed. Keep the mode opt-in given the zero improvement on the fresh sample.
+
+## Full-corpus evaluation
+
+This evaluation indexes every document in the official v1.0.0 release: 511,958 documents and 2,833,906 passages of 160 words with 30 words of overlap. All 742 reference occurrences are indexed. The passage index takes 5.9 GB.
+
+| Source | Documents | Source | Documents | Source | Documents |
+| --- | ---: | --- | ---: | --- | ---: |
+| Slack | 285,605 | Google Drive | 25,107 | GitHub | 8,052 |
+| Gmail | 121,390 | HubSpot | 15,016 | Jira | 6,118 |
+| Linear | 35,308 | Fireflies | 10,173 | Confluence | 5,189 |
+
+[The frozen split](benchmark_split.json) has 184 regression, 126 development, and 190 test questions. Regression holds every question that an earlier experiment could have selected. `split_benchmark.py --check` confirms the split. It needs `evidence-release-documents.jsonl` from the earlier four-source preparation.
+
+Put `questions.jsonl` and `all_documents.zip` from the official release in `data/`, then run:
+
+```powershell
+uv run --python 3.13 release_corpus.py
+node search.mjs ingest data/full-release.sqlite data/full-release-documents.jsonl 160 30
+uv run --python 3.13 --with fastembed==0.7.4 --with faiss-cpu==1.12.0 retrieval_baseline.py data/full-release.sqlite --split development
+uv run --python 3.13 --with fastembed==0.7.4 --with faiss-cpu==1.12.0 document_search.py data/full-release.sqlite data/full-release-documents.jsonl
+uv run --python 3.13 --with fastembed==0.7.4 --with faiss-cpu==1.12.0 retrieval_baseline.py data/full-release.sqlite --split development --strategies content-words documents
+```
+
+Every method returns ten passages. Recall and MAP use reference documents. "Facts retrieved" counts required facts whose numbers and most content words appear together in one returned reference passage. It is an automatic estimate, not a manual check.
+
+### Test result for content-word search
+
+The rule was fixed before the run. Promote content words if test recall falls by no more than one point, facts retrieved do not fall, and P95 is lower. The test split was run once, and only aggregates were recorded.
+
+| 184 test questions with references | All words | Content words |
+| --- | ---: | ---: |
+| Document recall | 62.72% | 63.28% |
+| MAP | 49.19% | 49.57% |
+| Facts retrieved, of 503 locatable | 258 | 270 |
+| Questions with better / worse recall | — | 5 / 1 |
+| P95 search time | 6.91 s | 2.72 s |
+
+All three conditions held, so content-word search is now the default. The main gain is speed. The recall difference is small. Other work ran on the four-core machine during this test. The two methods alternated on every question, so both were affected, but the absolute times are approximate.
+
+### Development experiments on ranking
+
+Among 122 development questions with references, content-word search left a reference below the first ten passages in 30 cases and outside the first 200 in 21. Many of these questions paraphrase the document. We tested two ways to move the right document up.
+
+| Method on development questions | Recall | MAP | Facts retrieved | Better / worse recall |
+| --- | ---: | ---: | ---: | ---: |
+| Content words | 62.42% | 48.68% | 189 | — |
+| MiniLM reranking, 10 passages | 62.42% | 52.22% | 189 | 0 / 0 |
+| MiniLM reranking, 50 passages | 64.14% | 50.58% | 189 | 9 / 10 |
+| MiniLM reranking, 100 passages | 63.05% | 49.65% | 172 | 11 / 14 |
+| Whole-document fusion, boosting retrieved passages | 64.92% | 52.22% | 188 | 6 / 5 |
+| Whole-document fusion, adding two passages per document | 67.27% | 52.85% | 167 | 9 / 3 |
+
+- **Reranking** did not reliably improve recall. Scoring 100 passages took about 11 seconds per question with one thread. The best of eight reranking and fusion settings reached 65.35% recall, with five questions better and four worse.
+- **Whole-document fusion** ranks complete documents in a second index and fuses that ranking with the passage ranking. Adding new passages from those documents found more references but displaced passages that held required facts. [The committed version](document_search.py) only reorders passages that were already retrieved.
+- **Decision.** Neither method is a default. The committed fusion changes individual questions almost equally in both directions, adds a 1.3 GB index, and raises P95 from 3.10 to 4.35 seconds. These settings were compared on viewed development questions, and none has been run on the test split.
+
+Word stemming was also tested. It improved ten questions and worsened nine, so it was not added.
 
 ## Project handoff
 
