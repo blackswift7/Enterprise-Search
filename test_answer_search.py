@@ -4,6 +4,7 @@ from contextlib import closing
 from unittest.mock import patch
 
 from answer_search import answer_question, answer_request, verify_citation
+from answer_completeness import comparison_part_supported, time_comparison_parts
 from answer_verifier import case_context_matches, matching_approval_scope, verified_candidates
 from evidence_search import expanded_evidence, focused_query
 from question_planner import plan_question
@@ -210,6 +211,41 @@ class AnswerVerificationTests(unittest.TestCase):
                   patch.object(verifier, "candidates", side_effect=review)):
                 response = answer_request(db, reader, "Backup limits", 5.0, parts, verifier=verifier)
         self.assertEqual(response, {"status": "insufficient_evidence", "answer": None, "citations": []})
+
+
+class CompletenessTests(unittest.TestCase):
+    def test_changed_default_keeps_previous_value_or_abstains(self):
+        question = "What is the default cache TTL?"
+        for context, expected in (
+            ("Cache entries now default to 30 seconds (was 60 seconds).", "30 seconds (was 60 seconds)"),
+            ("Cache entries now default to 30 seconds (was ).", None),
+        ):
+            hit = dict(doc_id="cache", title="Cache policy", source_type="wiki", passage=context, ordinal=1)
+            start = context.index("30 seconds")
+            reader = FakeReader([(hit, 7.0, start, start + len("30 seconds"))])
+            with closing(sqlite3.connect(":memory:")) as db:
+                db.execute("CREATE TABLE passages (doc_id, title, source_type, passage, ordinal)")
+                db.execute("INSERT INTO passages VALUES (?, ?, ?, ?, ?)", tuple(hit.values()))
+                with patch("answer_search.retrieve", return_value=[hit]):
+                    result = answer_request(db, reader, question, 5.0, completeness=True)
+                self.assertEqual(result["answer"], expected)
+                self.assertTrue(verify_citation(db, result))
+                if expected is None:
+                    self.assertEqual(result["citations"], [])
+
+    def test_comparison_keeps_both_tier_labels(self):
+        question = "What is the default wait time, and how does it differ between hosted and dedicated tiers?"
+        self.assertEqual(time_comparison_parts(question), [
+            "What is the default wait time for the hosted tier?",
+            "What is the default wait time for the dedicated tier?",
+        ])
+
+    def test_other_tier_duration_cannot_fill_this_tier(self):
+        passage = "Hosted waits 5 ms, and Dedicated waits 10 ms."
+        start = passage.index("10 ms")
+        result = {"answer": "10 ms", "citations": [{"passage": passage, "start": start, "end": start + 5}]}
+        self.assertFalse(comparison_part_supported("What is the wait for the hosted tier?", result))
+        self.assertTrue(comparison_part_supported("What is the wait for the dedicated tier?", result))
 
 
 if __name__ == "__main__":
