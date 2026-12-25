@@ -102,6 +102,13 @@ class CitationTests(unittest.TestCase):
         question = "What is the contractor expiry period according to the access and permissions playbook?"
         self.assertEqual(plan_question(question), [question])
 
+    def test_limit_inherits_measure_without_dropping_time_qualifier(self):
+        question = "What temperature range is normal in the lobby during the day, and what maximum is allowed at night?"
+        self.assertEqual(plan_question(question), [
+            "What temperature range is normal in the lobby during the day?",
+            "in the lobby, what maximum temperature level is allowed at night?",
+        ])
+
     def test_automatic_plan_abstains_when_one_cited_part_is_missing(self):
         question = "In the access policy, what is the expiry period, and who approves extensions?"
         start = self.hit["passage"].index("30 days")
