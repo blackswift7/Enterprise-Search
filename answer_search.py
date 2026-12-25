@@ -12,6 +12,7 @@ import onnxruntime as ort
 from huggingface_hub import snapshot_download
 from tokenizers import Tokenizer
 
+from answer_verifier import VERIFIER_MODEL, VERIFIER_REVISION, verified_candidates
 from evidence_search import expanded_evidence
 from question_planner import plan_question
 from vector_search import latency, open_db, retrieve
@@ -29,9 +30,9 @@ DEPENDENT_PART = re.compile(r"(?:\band\b|;)\s+(?:what|which|who|when|where|why|h
 
 
 class EvidenceReader:
-    def __init__(self, threads):
+    def __init__(self, threads, model=MODEL, revision=REVISION):
         folder = Path(snapshot_download(
-            MODEL, revision=REVISION, cache_dir="data/model-cache",
+            model, revision=revision, cache_dir="data/model-cache",
             allow_patterns=["tokenizer.json", "onnx/model_quantized.onnx"],
         ))
         self.tokenizer = Tokenizer.from_file(str(folder / "tokenizer.json"))
@@ -93,14 +94,15 @@ def cited_answer(hit, start, end):
     return {"status": "answered", "answer": quote, "citations": [citation]}
 
 
-def answer_question(db, reader, question, margin, *, evidence="baseline"):
+def answer_question(db, reader, question, margin, *, evidence="baseline", verifier=None):
     if not question.strip():
         return dict(NO_ANSWER)
     hits = (expanded_evidence(db, question) if evidence == "expanded"
             else retrieve(db, None, None, question, "lexical"))
-    for hit, score, start, end in sorted(reader.candidates(question, hits), key=lambda row: -row[1]):
-        if score < margin:
-            break
+    proposals = sorted(reader.candidates(question, hits), key=lambda row: -row[1])
+    candidates = (verified_candidates(question, proposals, verifier, margin) if verifier is not None
+                  else (row for row in proposals if row[1] >= margin))
+    for hit, _, start, end in candidates:
         if result := cited_answer(hit, start, end):
             return result
     return dict(NO_ANSWER)
@@ -123,7 +125,8 @@ def verify_citation(db, result):
                 and row[2][start:end] == source["quote"] == result["answer"])
 
 
-def answer_request(db, reader, question, margin, parts=None, *, automatic=True, evidence="baseline"):
+def answer_request(db, reader, question, margin, parts=None, *, automatic=True, evidence="baseline",
+                   verifier=None):
     """Return all required answers with citations, or withhold the whole response."""
     if parts is None:
         clauses = (plan_question(question) if automatic
@@ -133,7 +136,7 @@ def answer_request(db, reader, question, margin, parts=None, *, automatic=True, 
         if len(clauses) == 1:
             if not automatic and DEPENDENT_PART.search(question):
                 return dict(NO_ANSWER)
-            result = answer_question(db, reader, question, margin, evidence=evidence)
+            result = answer_question(db, reader, question, margin, evidence=evidence, verifier=verifier)
             return result if verify_citation(db, result) else dict(NO_ANSWER)
         parts = clauses
     if (not isinstance(parts, list) or not 2 <= len(parts) <= MAX_PARTS
@@ -145,7 +148,7 @@ def answer_request(db, reader, question, margin, parts=None, *, automatic=True, 
     answered_parts = []
     citations = []
     for part in parts:
-        result = answer_question(db, reader, part.strip(), margin, evidence=evidence)
+        result = answer_question(db, reader, part.strip(), margin, evidence=evidence, verifier=verifier)
         if result["status"] != "answered" or not verify_citation(db, result):
             return dict(NO_ANSWER)
         citations.extend(result["citations"])
@@ -157,7 +160,7 @@ def answer_request(db, reader, question, margin, parts=None, *, automatic=True, 
 
 
 def evaluate(db, reader, path, margin, *, single_span_baseline=False, manual_plan_only=False,
-             evidence="baseline"):
+             evidence="baseline", verifier=None):
     with path.open(encoding="utf-8") as file:
         questions = [json.loads(line) for line in file if line.strip()]
     if not questions:
@@ -167,7 +170,7 @@ def evaluate(db, reader, path, margin, *, single_span_baseline=False, manual_pla
             result = answer_question(db, reader, row["question"], margin)
             return result if verify_citation(db, result) else dict(NO_ANSWER)
         return answer_request(db, reader, row["question"], margin, row.get("parts"),
-                              automatic=not manual_plan_only, evidence=evidence)
+                              automatic=not manual_plan_only, evidence=evidence, verifier=verifier)
 
     run(questions[0])
     details, times = [], []
@@ -200,6 +203,7 @@ def evaluate(db, reader, path, margin, *, single_span_baseline=False, manual_pla
         "margin": margin, "single_span_baseline": single_span_baseline,
         "manual_plan_only": manual_plan_only,
         "evidence": "baseline" if single_span_baseline else evidence,
+        "answer_verifier": VERIFIER_MODEL if verifier is not None else None,
         "questions": len(details), "answerMs": latency(times),
         "answered": sum(row["status"] == "answered" for row in details),
         "all_citations_verified": all(row["citation_verified"] for row in details),
@@ -221,6 +225,8 @@ def main():
                         help="Evaluate the previous pipeline without automatic decomposition")
     parser.add_argument("--evidence", choices=("baseline", "expanded"), default="baseline",
                         help="Use the original BM25 window or expanded evidence retrieval")
+    parser.add_argument("--verify-evidence", action="store_true",
+                        help="Check case references and confirm each answer with a second reader")
     args = parser.parse_args()
     if args.threads < 1:
         parser.error("--threads must be positive")
@@ -232,14 +238,20 @@ def main():
         parser.error("Baseline flags apply only to evaluate")
     if args.single_span_baseline and args.manual_plan_only:
         parser.error("Choose one baseline")
+    if args.single_span_baseline and args.verify_evidence:
+        parser.error("The original one-span baseline does not use a verifier")
     reader = EvidenceReader(args.threads)
+    verifier = (EvidenceReader(args.threads, VERIFIER_MODEL, VERIFIER_REVISION)
+                if args.verify_evidence else None)
     with closing(open_db(args.database)) as db:
         if args.command == "answer":
-            result = answer_request(db, reader, args.input, args.min_margin, args.part, evidence=args.evidence)
+            result = answer_request(db, reader, args.input, args.min_margin, args.part,
+                                    evidence=args.evidence, verifier=verifier)
         else:
             result = evaluate(db, reader, Path(args.input), args.min_margin,
                               single_span_baseline=args.single_span_baseline,
-                              manual_plan_only=args.manual_plan_only, evidence=args.evidence)
+                              manual_plan_only=args.manual_plan_only, evidence=args.evidence,
+                              verifier=verifier)
     print(json.dumps(result, indent=2))
 
 
