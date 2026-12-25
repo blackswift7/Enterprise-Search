@@ -12,6 +12,7 @@ import onnxruntime as ort
 from huggingface_hub import snapshot_download
 from tokenizers import Tokenizer
 
+from answer_completeness import complete_time_span, comparison_part_supported, time_comparison_parts
 from answer_verifier import VERIFIER_MODEL, VERIFIER_REVISION, verified_candidates
 from evidence_search import expanded_evidence
 from question_planner import plan_question
@@ -94,7 +95,7 @@ def cited_answer(hit, start, end):
     return {"status": "answered", "answer": quote, "citations": [citation]}
 
 
-def answer_question(db, reader, question, margin, *, evidence="baseline", verifier=None):
+def answer_question(db, reader, question, margin, *, evidence="baseline", verifier=None, completeness=False):
     if not question.strip():
         return dict(NO_ANSWER)
     hits = (expanded_evidence(db, question) if evidence == "expanded"
@@ -104,6 +105,11 @@ def answer_question(db, reader, question, margin, *, evidence="baseline", verifi
                   else (row for row in proposals if row[1] >= margin))
     for hit, _, start, end in candidates:
         if result := cited_answer(hit, start, end):
+            if completeness:
+                complete = complete_time_span(question, result["citations"][0])
+                if complete is None:
+                    return dict(NO_ANSWER)
+                return cited_answer(hit, *complete) or dict(NO_ANSWER)
             return result
     return dict(NO_ANSWER)
 
@@ -126,8 +132,11 @@ def verify_citation(db, result):
 
 
 def answer_request(db, reader, question, margin, parts=None, *, automatic=True, evidence="baseline",
-                   verifier=None):
+                   verifier=None, completeness=False):
     """Return all required answers with citations, or withhold the whole response."""
+    comparison = time_comparison_parts(question) if completeness and automatic and parts is None else None
+    if comparison:
+        parts = comparison
     if parts is None:
         clauses = (plan_question(question) if automatic
                    else re.split(r"(?<=\?)\s+", question.strip()))
@@ -136,7 +145,8 @@ def answer_request(db, reader, question, margin, parts=None, *, automatic=True, 
         if len(clauses) == 1:
             if not automatic and DEPENDENT_PART.search(question):
                 return dict(NO_ANSWER)
-            result = answer_question(db, reader, question, margin, evidence=evidence, verifier=verifier)
+            result = answer_question(db, reader, question, margin, evidence=evidence, verifier=verifier,
+                                     completeness=completeness)
             return result if verify_citation(db, result) else dict(NO_ANSWER)
         parts = clauses
     if (not isinstance(parts, list) or not 2 <= len(parts) <= MAX_PARTS
@@ -147,10 +157,18 @@ def answer_request(db, reader, question, margin, parts=None, *, automatic=True, 
 
     answered_parts = []
     citations = []
+    seen_spans = set()
     for part in parts:
-        result = answer_question(db, reader, part.strip(), margin, evidence=evidence, verifier=verifier)
+        result = answer_question(db, reader, part.strip(), margin, evidence=evidence, verifier=verifier,
+                                 completeness=completeness)
         if result["status"] != "answered" or not verify_citation(db, result):
             return dict(NO_ANSWER)
+        if comparison:
+            citation = result["citations"][0]
+            key = tuple(citation[field] for field in ("doc_id", "ordinal", "start", "end"))
+            if key in seen_spans or not comparison_part_supported(part, result):
+                return dict(NO_ANSWER)
+            seen_spans.add(key)
         citations.extend(result["citations"])
         answered_parts.append({"question": part.strip(), "answer": result["answer"],
                                "citation": len(citations)})
@@ -160,7 +178,7 @@ def answer_request(db, reader, question, margin, parts=None, *, automatic=True, 
 
 
 def evaluate(db, reader, path, margin, *, single_span_baseline=False, manual_plan_only=False,
-             evidence="baseline", verifier=None):
+             evidence="baseline", verifier=None, completeness=False):
     with path.open(encoding="utf-8") as file:
         questions = [json.loads(line) for line in file if line.strip()]
     if not questions:
@@ -170,7 +188,8 @@ def evaluate(db, reader, path, margin, *, single_span_baseline=False, manual_pla
             result = answer_question(db, reader, row["question"], margin)
             return result if verify_citation(db, result) else dict(NO_ANSWER)
         return answer_request(db, reader, row["question"], margin, row.get("parts"),
-                              automatic=not manual_plan_only, evidence=evidence, verifier=verifier)
+                              automatic=not manual_plan_only, evidence=evidence, verifier=verifier,
+                              completeness=completeness)
 
     run(questions[0])
     details, times = [], []
@@ -193,7 +212,8 @@ def evaluate(db, reader, path, margin, *, single_span_baseline=False, manual_pla
             "expected_source": bool(expected.intersection(cited)) if expected else None,
             "all_expected_sources": expected.issubset(cited) if expected else None,
             "parts": result.get("parts", []),
-            "automatic_plan": (plan_question(row["question"])
+            "automatic_plan": (((time_comparison_parts(row["question"]) if completeness else None)
+                                or plan_question(row["question"]))
                                if row.get("parts") is None and not single_span_baseline
                                and not manual_plan_only else None),
             "citations": [{key: value for key, value in item.items() if key != "passage"}
@@ -204,6 +224,7 @@ def evaluate(db, reader, path, margin, *, single_span_baseline=False, manual_pla
         "manual_plan_only": manual_plan_only,
         "evidence": "baseline" if single_span_baseline else evidence,
         "answer_verifier": VERIFIER_MODEL if verifier is not None else None,
+        "completeness_check": completeness,
         "questions": len(details), "answerMs": latency(times),
         "answered": sum(row["status"] == "answered" for row in details),
         "all_citations_verified": all(row["citation_verified"] for row in details),
@@ -227,6 +248,8 @@ def main():
                         help="Use the original BM25 window or expanded evidence retrieval")
     parser.add_argument("--verify-evidence", action="store_true",
                         help="Check case references and confirm each answer with a second reader")
+    parser.add_argument("--check-completeness", action="store_true",
+                        help="Require supported time-comparison details before returning an answer")
     args = parser.parse_args()
     if args.threads < 1:
         parser.error("--threads must be positive")
@@ -238,20 +261,21 @@ def main():
         parser.error("Baseline flags apply only to evaluate")
     if args.single_span_baseline and args.manual_plan_only:
         parser.error("Choose one baseline")
-    if args.single_span_baseline and args.verify_evidence:
-        parser.error("The original one-span baseline does not use a verifier")
+    if args.single_span_baseline and (args.verify_evidence or args.check_completeness):
+        parser.error("The original one-span baseline does not use optional answer checks")
     reader = EvidenceReader(args.threads)
     verifier = (EvidenceReader(args.threads, VERIFIER_MODEL, VERIFIER_REVISION)
                 if args.verify_evidence else None)
     with closing(open_db(args.database)) as db:
         if args.command == "answer":
             result = answer_request(db, reader, args.input, args.min_margin, args.part,
-                                    evidence=args.evidence, verifier=verifier)
+                                    evidence=args.evidence, verifier=verifier,
+                                    completeness=args.check_completeness)
         else:
             result = evaluate(db, reader, Path(args.input), args.min_margin,
                               single_span_baseline=args.single_span_baseline,
                               manual_plan_only=args.manual_plan_only, evidence=args.evidence,
-                              verifier=verifier)
+                              verifier=verifier, completeness=args.check_completeness)
     print(json.dumps(result, indent=2))
 
 
