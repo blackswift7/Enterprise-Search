@@ -1,0 +1,176 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Enterprise Search</title>
+<link rel="icon" href="data:,">
+<style>
+:root {
+  color-scheme: light dark;
+  --page: light-dark(#f3f5f6, #14191c);
+  --panel: light-dark(#ffffff, #1c2327);
+  --ink: light-dark(#172126, #e6ecee);
+  --muted: light-dark(#56656c, #9aaab1);
+  --line: light-dark(#d5dcdf, #334047);
+  --action: light-dark(#0b5563, #7fd0de);
+  --on-action: light-dark(#ffffff, #0d2429);
+  --mark: light-dark(#ffe066, #ffd84a);
+}
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--page); color: var(--ink); font: 16px/1.55 system-ui, "Segoe UI", sans-serif; }
+main { max-width: 1080px; margin: 0 auto; padding: 40px 20px 64px; }
+h1 { font-size: 1.75rem; line-height: 1.2; margin: 0 0 6px; letter-spacing: -.015em; }
+h2 { font-size: 1rem; margin: 0 0 12px; }
+p { margin: 0; }
+.muted { color: var(--muted); font-size: .9rem; }
+form { display: flex; gap: 10px; margin: 28px 0 14px; }
+input { flex: 1; min-width: 0; font: inherit; color: inherit; background: var(--panel); border: 1px solid var(--muted); border-radius: 8px; padding: 13px 15px; }
+button { font: inherit; cursor: pointer; color: inherit; }
+form button { background: var(--action); color: var(--on-action); border: 0; border-radius: 8px; padding: 0 24px; font-weight: 600; }
+form button:disabled { opacity: .6; cursor: wait; }
+:focus-visible { outline: 3px solid var(--action); outline-offset: 2px; }
+#examples { display: flex; flex-wrap: wrap; gap: 8px; }
+#examples button { background: none; border: 1px solid var(--line); border-radius: 8px; padding: 6px 12px; font-size: .9rem; text-align: left; }
+#examples button:hover { border-color: var(--action); }
+#result { margin-top: 32px; display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 20px; align-items: start; }
+#result.single { grid-template-columns: minmax(0, 1fr); }
+.panel { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 22px; }
+.fact .muted::first-letter { text-transform: uppercase; }
+.fact + .fact { margin-top: 18px; padding-top: 18px; border-top: 1px solid var(--line); }
+.value { font-size: 1.35rem; line-height: 1.35; font-weight: 600; overflow-wrap: anywhere; }
+.cite { margin-top: 8px; padding: 5px 10px; background: none; border: 1px solid var(--line); border-radius: 6px; font-size: .9rem; text-align: left; }
+.cite:hover { border-color: var(--action); }
+.cite[aria-pressed="true"] { border-color: var(--action); box-shadow: inset 0 0 0 1px var(--action); }
+.passage { margin: 14px 0 0; overflow-wrap: anywhere; }
+mark { background: var(--mark); color: #1d1a08; padding: 2px 3px; border-radius: 3px; }
+dl { display: grid; grid-template-columns: auto 1fr; gap: 2px 14px; margin: 0; font-size: .9rem; }
+dt { color: var(--muted); } dd { margin: 0; overflow-wrap: anywhere; }
+details { border-top: 1px solid var(--line); padding: 10px 0; }
+summary { cursor: pointer; }
+.gap { margin-top: 18px; }
+@media (max-width: 760px) { main { padding-top: 24px; } #result { grid-template-columns: minmax(0, 1fr); } }
+@media (max-width: 460px) { form { flex-direction: column; } form button { padding: 12px; } }
+</style>
+</head>
+<body>
+<main>
+  <h1>Enterprise Search</h1>
+  <p class="muted">Answers are copied word for word from company documents. If the documents don't support an answer, you'll be told so. <span id="index"></span></p>
+  <form id="form">
+    <input id="question" aria-label="Your question" placeholder="Ask about a policy, incident or process" maxlength="500" autocomplete="off" autofocus>
+    <button id="submit">Ask</button>
+  </form>
+  <div id="examples" hidden></div>
+  <section id="result" aria-live="polite"></section>
+</main>
+<script>
+const EXAMPLES = [
+  'How long do contractor accounts last before they expire?',
+  'How long are nightly backups kept, and who must approve a restore to production?',
+  'What is the default wait time, and how does it differ between hosted and dedicated tiers?',
+  'How long did the INC-2087 outage last?',
+  'What is the parental leave policy?',
+];
+const $ = id => document.getElementById(id);
+const el = (tag, className, text) => {
+  const node = document.createElement(tag);
+  if (className) node.className = className;
+  if (text !== undefined) node.textContent = text;
+  return node;
+};
+
+function sourcePanel(citation) {
+  const panel = el('div', 'panel');
+  panel.append(el('h2', '', citation.title));
+  const facts = el('dl');
+  for (const [name, value] of [['Source', citation.source_type], ['Document ID', citation.doc_id], ['Passage', citation.ordinal]]) {
+    facts.append(el('dt', '', name), el('dd', '', value));
+  }
+  // Python offsets count characters, so split by character instead of UTF-16 unit.
+  const text = [...citation.passage];
+  const passage = el('p', 'passage');
+  passage.append(text.slice(0, citation.start).join(''), el('mark', '', citation.quote), text.slice(citation.end).join(''));
+  panel.append(facts, passage);
+  return panel;
+}
+
+function showAnswer(data) {
+  const answer = el('div', 'panel');
+  const source = el('div');
+  const buttons = [];
+  const open = index => {
+    buttons.forEach((button, i) => button.setAttribute('aria-pressed', i === index));
+    source.replaceChildren(sourcePanel(data.citations[index]));
+  };
+  const parts = data.parts ?? [{ answer: data.answer, citation: 1 }];
+  for (const part of parts) {
+    const index = part.citation - 1;
+    const fact = el('div', 'fact');
+    if (part.question) fact.append(el('p', 'muted', part.question));
+    fact.append(el('p', 'value', part.answer));
+    const button = el('button', 'cite', `${part.citation}. ${data.citations[index].title}`);
+    button.type = 'button';
+    button.onclick = () => open(index);
+    buttons[index] = button;
+    fact.append(button);
+    answer.append(fact);
+  }
+  answer.append(el('p', 'muted gap', data.elapsed_ms < 100 ? 'Answered in under 0.1 s' : `Answered in ${(data.elapsed_ms / 1000).toFixed(1)} s`));
+  $('result').className = '';
+  $('result').replaceChildren(answer, source);
+  open(0);
+}
+
+function showMessage(title, text, documents = []) {
+  const panel = el('div', 'panel');
+  panel.append(el('p', 'value', title), el('p', 'muted', text));
+  if (documents.length) {
+    panel.append(el('h2', 'gap', 'Closest documents'));
+    for (const hit of documents) {
+      const item = el('details');
+      item.append(el('summary', '', hit.title), el('p', 'passage', hit.passage));
+      panel.append(item);
+    }
+  }
+  $('result').className = 'single';
+  $('result').replaceChildren(panel);
+}
+
+async function ask(question) {
+  $('submit').disabled = true;
+  $('submit').textContent = 'Searching…';
+  try {
+    const response = await fetch('/api/ask', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ question }),
+    });
+    const data = await response.json();
+    if (response.status === 400) showMessage('Check your question', data.error);
+    else if (!response.ok) showMessage('Search is unavailable', `${data.error} Check the server window, then try again.`);
+    else if (data.status === 'answered') showAnswer(data);
+    else showMessage('Not enough evidence to answer',
+      'The documents may not cover this, or the system could not confirm every part of the question.', data.closest_documents);
+  } catch {
+    showMessage('Search is unavailable', 'The server did not respond. Check that it is still running, then try again.');
+  } finally {
+    $('submit').disabled = false;
+    $('submit').textContent = 'Ask';
+  }
+}
+
+$('form').onsubmit = event => { event.preventDefault(); if (!$('submit').disabled) ask($('question').value); };
+for (const example of EXAMPLES) {
+  const button = el('button', '', example);
+  button.type = 'button';
+  button.onclick = () => { $('question').value = example; $('form').requestSubmit(); };
+  $('examples').append(button);
+}
+fetch('/api/status').then(response => response.json()).then(status => {
+  if (!status.documents) return;
+  $('index').textContent = `${status.documents.toLocaleString('en')} documents indexed.`;
+  // The example questions only match the bundled synthetic documents.
+  $('examples').hidden = status.index !== 'demo.sqlite';
+}).catch(() => {});
+</script>
+</body>
+</html>

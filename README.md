@@ -2,6 +2,25 @@
 
 Enterprise Search answers questions over simulated internal company documents. It uses [EnterpriseRAG-Bench](https://huggingface.co/datasets/onyx-dot-app/EnterpriseRAG-Bench), which models the fictional company Redwood Inference. The answer command either returns an extract with a verified citation or abstains.
 
+## Try the demo
+
+The demo needs [uv](https://docs.astral.sh/uv/) and Node.js 24 or later. One command builds a small index, downloads the two reading models on the first run (about 480 MB), and starts a local page.
+
+```powershell
+uv run --python 3.13 --with fastembed==0.7.4 --with faiss-cpu==1.12.0 demo_server.py
+```
+
+Open http://127.0.0.1:8000. Select a source under an answer to see its passage with the exact quote highlighted. If any required part lacks evidence, the page gives no answer and lists the closest documents instead.
+
+![An answer with two cited facts and the supporting passage](demo/screenshot.png)
+
+- **Data.** [The twelve demo documents](demo/documents.jsonl) were written for this project and are not part of EnterpriseRAG-Bench. They include two similar incidents and two versions of one policy. To use another index, pass its path as the first argument.
+- **Pipeline.** The demo uses lexical retrieval with the second reader, the completeness check, and time evidence turned on.
+- **API.** `POST /api/ask` takes `{"question": "..."}` and returns the status, answer, citations, and elapsed time. Unusable input returns 400. An index or model failure returns 503 without an answer.
+- **Limits.** The server accepts connections only from the same computer. It has no login or document access control, so do not use it with real company data. Questions are not logged.
+
+In a 16-question check written with these documents, the demo answered ten questions correctly and abstained on five that the documents do not answer. It also abstained on "Who approves hotfixes?", which they do answer. This small check shows how the demo behaves. It does not estimate accuracy on larger collections, where the benchmark results below show much lower answer coverage.
+
 ## Run locally
 
 Use Node.js 24 or later and uv with Python 3.13. The first command exports the first 3,000 documents and all official questions as JSON Lines, one JSON object per line. Use `--documents 0` for the full corpus and `--revision` to select a dataset revision.
@@ -356,7 +375,7 @@ In two separate one-document controls, the intact evidence returned complete ans
 
 ## Project handoff
 
-The project is validating retrieval and cited-answer quality. A shared API, browser demo, deployment, and concurrent end-to-end performance measurements are still pending. [The copy-ready Claude prompt](CLAUDE_HANDOFF.md) covers the current architecture, evaluation splits, remaining implementation, deployment checks, and portfolio deliverables.
+The project is validating retrieval and cited-answer quality. A local API and browser demo are available. Deployment and concurrent end-to-end performance measurements are still pending. [The copy-ready Claude prompt](CLAUDE_HANDOFF.md) covers the current architecture, evaluation splits, remaining implementation, deployment checks, and portfolio deliverables.
 
 ## Next evaluation cycle
 
