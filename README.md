@@ -494,6 +494,37 @@ The project is validating retrieval and cited-answer quality. A local API and br
 
 ## Next milestone: optional LLM answer mode
 
+The local development pilot uses Ollama 0.40.26 and
+`qwen3:1.7b-q4_K_M` (manifest SHA-256
+`8f68893c685c3ddff2aa3fffce2aa60a30bb2da65ca488b61fff134a4d1730e7`).
+The pilot sends the question, its planned parts, and frozen passage texts to
+the loopback server. Set `OLLAMA_NO_CLOUD=1` when starting Ollama.
+The [pilot runner](local_llm_pilot.py) uses two CPU threads, temperature zero,
+and disables thinking. It writes one checkpoint per question and unloads the
+model after each answer. It keeps existing extractive answering available.
+
+Five questions were selected by sorting the SHA-256 hashes of question IDs
+in the existing 43-question development cohort. Both methods used the same
+frozen retrieval pool for each question. Manual review used the official
+required facts with method names hidden.
+
+| Question | Extractive result | Qwen result | Qwen seconds | Qwen peak RAM (GiB) |
+|---|---|---|---:|---:|
+| qst_0291 | Abstained | Unsupported | 75.52 | 2.13 |
+| qst_0067 | Abstained | Abstained | 92.74 | 2.14 |
+| qst_0055 | Incomplete | Abstained | 112.92 | 2.13 |
+| qst_0060 | Abstained | Abstained | 139.51 | 2.14 |
+| qst_0069 | Abstained | Complete | 85.51 | 2.14 |
+
+Qwen added one complete answer and one unsupported answer, so the pilot
+missed the acceptance rule of gaining complete answers without increasing
+unsupported answers. An exact quote from a debugging discussion passed the
+literal citation check but did not answer the deployment approval question.
+The three Qwen abstentions failed the quote or required-part validation.
+Timings include model loading and exclude retrieval and cooldown intervals.
+RAM is the sampled sum of the Ollama process working sets. The 43-question
+LLM evaluation and the test split were not run.
+
 After the development baseline is reviewed, confirm the answer model, the evaluation model, and the maximum API spend with the project owner before implementation or paid calls. Keep the existing extractive mode. Feed the optional LLM only the question and retrieved passages as evidence. Require every claim to cite a retrieved passage and include an exact supporting quote. Validate the passage IDs and quote offsets in code. An exact match establishes provenance, so also check whether the quote supports the claim and whether all required facts are covered. If any required fact lacks support, return a null answer and zero citations. Benchmark answers and fact labels belong only in the evaluator.
 
 Compare both modes on the same development questions and retrieved evidence. Use the correctness and completeness scoring protocol in Section 5 of [EnterpriseRAG-Bench](https://arxiv.org/abs/2605.05253) before referencing the paper's numbers. It uses separate correctness and fact-coverage judgments. The paper's 68.8% is correctness for BM25 plus an LLM on the full benchmark. Development-only scores and manual complete-answer counts have different denominators. Do not run the test split without owner approval. After this milestone, measure cold, warm, and concurrent latency by stage, then finish the portfolio and interview materials.
