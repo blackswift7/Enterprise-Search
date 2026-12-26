@@ -19,7 +19,7 @@ Open http://127.0.0.1:8000. Select a source under an answer to see its passage w
 - **API.** `POST /api/ask` takes `{"question": "..."}` and returns the status, answer, citations, and elapsed time. Unusable input returns 400. An index or model failure returns 503 without an answer.
 - **Limits.** The server accepts connections only from the same computer. It has no login or document access control, so do not use it with real company data. Questions are not logged.
 
-In a 16-question check written with these documents, the demo answered nine questions correctly and abstained on five that the documents do not answer. It also abstained on "Who approves hotfixes?" and "When do vendor support accounts expire?", which they do answer. In the second case the two readers chose "72 hours" and "after 72 hours", and the verifier requires identical text. This small check shows how the demo behaves. It does not estimate accuracy on larger collections, where the benchmark results below show much lower answer coverage.
+In an earlier 16-question demo check, nine answers were correct and five unsupported questions triggered abstention. The demo also abstained on two answerable questions. In a targeted before-and-after check with both models, "When do vendor support accounts expire?" went from abstaining to citing "after 72 hours". "Who approves hotfixes?" is still open. The 16-question check was not rerun.
 
 ## Run locally
 
@@ -266,7 +266,7 @@ For a separate incomplete-evidence check, we reused official question `qst_0469`
 
 The optional `--verify-evidence` mode checks each answer part before it can enter the final response. [The verifier](answer_verifier.py) checks explicit ticket IDs, ISO dates, and quoted terms against the cited title and passage. It also checks overlap with descriptive terms from the question. For supported approval wording it distinguishes an individual approver from a joint approval and checks that the risk qualifier refers to the same kind of target near the excerpt.
 
-The primary reader proposes excerpts with a margin of at least 1.0 at default settings. Up to four case-matching excerpts are read again by a separately trained [RoBERTa Large SQuAD2 model](https://huggingface.co/onnx-community/roberta-large-squad2-ONNX), pinned to `a398f00`. The second reader sees the part question and the same passage. It must independently select the same text and pass the normal 5.0 margin. If any required part has no accepted excerpt, the system returns a null answer and zero citations. These checks are an additional signal of support. Both readers can still share biases, and wording differences can make the context check reject valid evidence.
+The primary reader proposes excerpts with a margin of at least 1.0 at default settings. Up to four case-matching excerpts are read again by a separately trained [RoBERTa Large SQuAD2 model](https://huggingface.co/onnx-community/roberta-large-squad2-ONNX), pinned to `a398f00`. The second reader sees the part question and the same passage. It must pass the normal 5.0 margin and agree on the excerpt. For questions starting with “when,” the two spans may differ only by a leading “after” before the same duration at the same passage offsets. The citation retains “after.” A difference in value, unit, negation, or condition is rejected. If any required part has no accepted excerpt, the system returns a null answer and zero citations. Both readers can still share biases.
 
 ### Official verification holdout
 

@@ -52,6 +52,27 @@ def normalized_span(hit, start, end):
     return " ".join(hit["passage"][start:end].casefold().split())
 
 
+def agreed_span(question, hit, proposal, review):
+    """Keep the original span or a longer, explicitly timed answer."""
+    if normalized_span(hit, *proposal) == normalized_span(hit, *review):
+        return proposal
+    if not re.match(r"\s*when\b", question, re.IGNORECASE):
+        return None
+
+    passage = hit["passage"]
+    longer, shorter = sorted((proposal, review), key=lambda span: span[0])
+    start, end = longer
+    short_start, short_end = shorter
+    if not 0 <= start < short_start < short_end == end <= len(passage):
+        return None
+    if not re.fullmatch(r"\s*after\s+", passage[start:short_start], re.IGNORECASE):
+        return None
+    duration = normalized_span(hit, *shorter)
+    if re.fullmatch(r"\d+(?:\.\d+)?\s*(?:seconds?|minutes?|hours?|days?|weeks?|months?|years?)", duration):
+        return longer
+    return None
+
+
 def matching_approval_scope(question, hit, start, end):
     """Keep the approver and risk-qualified target tied to the quoted deadline."""
     actor = APPROVAL_ACTOR.search(question)
@@ -65,7 +86,7 @@ def matching_approval_scope(question, hit, start, end):
 
 
 def verified_candidates(question, proposals, verifier, margin):
-    """Yield proposals whose context and exact excerpt agree with the second reader."""
+    """Yield excerpts whose context and answer agree with the second reader."""
     shortlist = []
     for hit, score, start, end in proposals:
         if score < min(PROPOSAL_MARGIN, margin):
@@ -76,9 +97,11 @@ def verified_candidates(question, proposals, verifier, margin):
             break
     if not shortlist:
         return
-    reviewed = {id(hit): (score, normalized_span(hit, start, end))
+    reviewed = {id(hit): (score, start, end)
                 for hit, score, start, end in verifier.candidates(question, [row[0] for row in shortlist])}
     for hit, score, start, end in shortlist:
         review = reviewed.get(id(hit))
-        if review and review[0] >= margin and review[1] == normalized_span(hit, start, end):
-            yield hit, score, start, end
+        if review and review[0] >= margin:
+            span = agreed_span(question, hit, (start, end), review[1:])
+            if span is not None:
+                yield hit, score, *span

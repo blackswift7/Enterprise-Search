@@ -5,7 +5,7 @@ from unittest.mock import patch
 
 from answer_search import answer_question, answer_request, verify_citation
 from answer_completeness import comparison_part_supported, time_comparison_parts
-from answer_verifier import case_context_matches, matching_approval_scope, verified_candidates
+from answer_verifier import agreed_span, case_context_matches, matching_approval_scope, verified_candidates
 from evidence_search import expanded_evidence, focused_query
 from question_planner import plan_question
 from time_evidence import find_time_evidence, slot_matches, time_evidence_plan
@@ -163,6 +163,36 @@ class EvidenceSearchTests(unittest.TestCase):
 
 
 class AnswerVerificationTests(unittest.TestCase):
+    def test_timing_boundary_agreement_keeps_after_in_both_reader_orders(self):
+        question = "When do vendor support accounts expire?"
+        hit = dict(title="Vendor support accounts", passage="Vendor support accounts expire after 72 hours.")
+        start = hit["passage"].index("after")
+        end = hit["passage"].index(".")
+        longer = (start, end)
+        shorter = (start + len("after "), end)
+        for proposal, review in ((longer, shorter), (shorter, longer)):
+            with self.subTest(proposal=proposal):
+                verifier = FakeReader([(hit, 6.0, *review)])
+                self.assertEqual(list(verified_candidates(question, [(hit, 6.0, *proposal)], verifier, 5)),
+                                 [(hit, 6.0, *longer)])
+
+    def test_timing_agreement_rejects_changes_to_meaning_in_both_orders(self):
+        question = "When do vendor support accounts expire?"
+        examples = (
+            ("72 hours or 73 hours", "72 hours", "73 hours"),
+            ("72 hours or 72 days", "72 hours", "72 days"),
+            ("not after 72 hours", "after 72 hours", "not after 72 hours"),
+            ("up to 72 hours", "72 hours", "up to 72 hours"),
+            ("before 72 hours", "72 hours", "before 72 hours"),
+            ("after 72 hours if pinned", "after 72 hours", "after 72 hours if pinned"),
+        )
+        for passage, first, second in examples:
+            spans = tuple((passage.index(value), passage.index(value) + len(value))
+                          for value in (first, second))
+            for proposal, review in (spans, spans[::-1]):
+                with self.subTest(passage=passage, proposal=proposal):
+                    self.assertIsNone(agreed_span(question, {"passage": passage}, proposal, review))
+
     def test_joint_approval_is_not_a_single_approver_deadline(self):
         question = "What is the turnaround time for security to approve a high risk role?"
         hit = dict(passage="High-risk access: Owner + Security + Finance approval. SLA 48 hours.")
