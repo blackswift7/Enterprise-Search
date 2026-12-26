@@ -5,10 +5,10 @@ import unittest
 from contextlib import closing
 from pathlib import Path
 
-from document_search import boost_by_document, build, companion_path, ranked_documents
 from evidence_removal import NoReader, remove_text, run_case
 from retrieval_baseline import cap_per_document, diagnose, fact_located, required_facts, terms
 from split_benchmark import DOCUMENTED_IDS, possible_selection, stable_order
+from window_search import OVERLAP_WORDS, WINDOW_WORDS, boost_by_document, build, companion_path, ranked_documents, windows
 
 
 class SplitTests(unittest.TestCase):
@@ -53,13 +53,20 @@ class RetrievalDiagnosisTests(unittest.TestCase):
         self.assertEqual(diagnose(row, {"a"}, [wrong], [wrong], [terms(wrong["passage"])]), "support_unknown")
 
 
-class DocumentSearchTests(unittest.TestCase):
+class WindowSearchTests(unittest.TestCase):
     def test_document_rank_moves_its_passages_up(self):
         hits = [{"doc_id": name, "n": n} for n, name in enumerate("abcb")]
         self.assertEqual([hit["n"] for hit in boost_by_document(hits, ["b"])], [1, 3, 0, 2])
         self.assertEqual(boost_by_document(hits, []), hits)
 
-    def test_whole_document_beats_scattered_partial_matches(self):
+    def test_windows_overlap_and_cover_every_word(self):
+        words = [str(number) for number in range(WINDOW_WORDS + 5)]
+        first, second = (window.split() for window in windows(" ".join(words)))
+        self.assertEqual(first, words[:WINDOW_WORDS])
+        self.assertEqual(second, words[WINDOW_WORDS - OVERLAP_WORDS:])
+        self.assertEqual(list(windows("short text")), ["short text"])
+
+    def test_one_window_with_every_word_beats_a_partial_match(self):
         with tempfile.TemporaryDirectory() as folder:
             database, corpus = Path(folder) / "index.sqlite", Path(folder) / "documents.jsonl"
             texts = {"spread": "alpha intro. " + "filler " * 5 + "beta detail. gamma note.",

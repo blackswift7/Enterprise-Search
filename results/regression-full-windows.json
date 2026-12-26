@@ -1,0 +1,131 @@
+{
+  "split": "regression",
+  "database": "full-release.sqlite",
+  "questions": 184,
+  "scored": 164,
+  "planner_abstains": 48,
+  "required_facts": 1014,
+  "facts_locatable_in_references": 819,
+  "queryMs": {
+    "focused": {
+      "p50": 1659.9405010001647,
+      "p95": 3392.28593200005,
+      "p99": 4143.620965000082
+    },
+    "windows": {
+      "p50": 2492.101403000561,
+      "p95": 4920.516670999859,
+      "p99": 6112.1088560003045
+    }
+  },
+  "strategies": {
+    "content-words": {
+      "recall": 0.7377540650406503,
+      "precision": 0.21102642276422748,
+      "MAP": 0.5995404648986967,
+      "any_reference": 138,
+      "all_references": 106,
+      "locatable_facts_retrieved": 455,
+      "evidence_status": {
+        "passage_missed": 32,
+        "evidence_retrieved": 71,
+        "document_below_cutoff": 35,
+        "support_unknown": 3,
+        "document_beyond_depth": 23
+      },
+      "planned_with_evidence": 53,
+      "recall_vs_content-words": {
+        "better": 0,
+        "worse": 0
+      },
+      "recall_by_type": {
+        "basic": [
+          0.8596,
+          57
+        ],
+        "completeness": [
+          0.5694,
+          15
+        ],
+        "conflicting_info": [
+          0.8125,
+          8
+        ],
+        "constrained": [
+          0.875,
+          24
+        ],
+        "intra_document_reasoning": [
+          1.0,
+          7
+        ],
+        "miscellaneous": [
+          1.0,
+          5
+        ],
+        "project_related": [
+          0.4417,
+          18
+        ],
+        "semantic": [
+          0.5333,
+          30
+        ]
+      }
+    },
+    "windows": {
+      "recall": 0.7145325203252032,
+      "precision": 0.24170054200541985,
+      "MAP": 0.6197584365724609,
+      "any_reference": 136,
+      "all_references": 101,
+      "locatable_facts_retrieved": 474,
+      "evidence_status": {
+        "passage_missed": 20,
+        "evidence_retrieved": 78,
+        "support_unknown": 3,
+        "document_below_cutoff": 40,
+        "document_beyond_depth": 23
+      },
+      "planned_with_evidence": 59,
+      "recall_vs_content-words": {
+        "better": 6,
+        "worse": 15
+      },
+      "recall_by_type": {
+        "basic": [
+          0.8772,
+          57
+        ],
+        "completeness": [
+          0.5433,
+          15
+        ],
+        "conflicting_info": [
+          0.75,
+          8
+        ],
+        "constrained": [
+          0.8333,
+          24
+        ],
+        "intra_document_reasoning": [
+          0.8571,
+          7
+        ],
+        "miscellaneous": [
+          1.0,
+          5
+        ],
+        "project_related": [
+          0.3907,
+          18
+        ],
+        "semantic": [
+          0.5,
+          30
+        ]
+      }
+    }
+  }
+}

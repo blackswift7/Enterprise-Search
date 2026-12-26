@@ -391,8 +391,8 @@ Put `questions.jsonl` and `all_documents.zip` from the official release in `data
 uv run --python 3.13 release_corpus.py
 node search.mjs ingest data/full-release.sqlite data/full-release-documents.jsonl 160 30
 uv run --python 3.13 --with fastembed==0.7.4 --with faiss-cpu==1.12.0 retrieval_baseline.py data/full-release.sqlite --split development
-uv run --python 3.13 --with fastembed==0.7.4 --with faiss-cpu==1.12.0 document_search.py data/full-release.sqlite data/full-release-documents.jsonl
-uv run --python 3.13 --with fastembed==0.7.4 --with faiss-cpu==1.12.0 retrieval_baseline.py data/full-release.sqlite --split development --strategies content-words documents
+uv run --python 3.13 --with fastembed==0.7.4 --with faiss-cpu==1.12.0 window_search.py data/full-release.sqlite data/full-release-documents.jsonl
+uv run --python 3.13 --with fastembed==0.7.4 --with faiss-cpu==1.12.0 retrieval_baseline.py data/full-release.sqlite --split development --strategies content-words windows
 ```
 
 Every method returns ten passages. Recall and MAP use reference documents. "Facts retrieved" counts required facts whose numbers and most content words appear together in one returned reference passage. It is an automatic estimate, not a manual check.
@@ -425,10 +425,38 @@ Among 122 development questions with references, content-word search left a refe
 | Whole-document fusion, adding two passages per document | 67.27% | 52.85% | 167 | 9 / 3 |
 
 - **Reranking** did not reliably improve recall. Scoring 100 passages took about 11 seconds per question with one thread. The best of eight reranking and fusion settings reached 65.35% recall, with five questions better and four worse.
-- **Whole-document fusion** ranks complete documents in a second index and fuses that ranking with the passage ranking. Adding new passages from those documents found more references but displaced passages that held required facts. [The committed version](document_search.py) only reorders passages that were already retrieved.
-- **Decision.** Neither method is a default. The committed fusion changes individual questions almost equally in both directions, adds a 1.3 GB index, and raises P95 from 3.10 to 4.35 seconds. These settings were compared on viewed development questions, and none has been run on the test split.
+- **Whole-document fusion** ranks complete documents in a second index and fuses that ranking with the passage ranking. Adding new passages from those documents found more references but displaced passages that held required facts. Boosting only reorders passages that were already retrieved. The code for this version is in commit `a7cb4ea`. The larger windows described below replaced it.
+- **Decision.** Neither method is a default. The boosting version changes individual questions almost equally in both directions, adds a 1.3 GB index, and raises P95 from 3.10 to 4.35 seconds.
 
 Word stemming was also tested. It improved ten questions and worsened nine, so it was not added.
+
+### Second round
+
+The rule for this round was fixed first. A method had to improve recall on development questions with a two-sided sign test below 5%, without retrieving fewer required facts.
+
+| Method on 122 development questions | Recall | MAP | Facts retrieved | Better / worse recall |
+| --- | ---: | ---: | ---: | ---: |
+| Content words (default) | 62.42% | 48.68% | 189 | — |
+| Static embeddings only | 34.09% | 24.72% | 98 | 4 / 42 |
+| 90% content words, 10% static embeddings | 63.51% | 49.28% | 188 | 2 / 0 |
+| 50% content words, 50% static embeddings | 58.53% | 39.67% | 157 | 7 / 13 |
+| Add adjacent word pairs as phrases | 60.51% | 46.72% | 176 | 6 / 12 |
+| Add eight words from the top five documents | 53.54% | 35.02% | 152 | 3 / 16 |
+| Drop words found in over 10% of passages | 58.68% | 43.51% | 178 | 2 / 9 |
+| Boost by 640-word windows | 66.52% | 51.71% | 198 | 6 / 1 |
+
+Static embeddings came from [potion-retrieval-32M](https://huggingface.co/minishlab/potion-retrieval-32M). In a short speed test, BGE Small embedded about two passages per second on this machine, which would take about 15 days for the full corpus.
+
+[The window method](window_search.py) ranks 640-word windows and uses that document order to boost the 160-word passages the reader receives. It was the strongest candidate but missed the 5% rule (p = 0.125). We then ran this one setting on the regression questions, which had not been used to choose it.
+
+| 164 regression questions with references | Content words | With window boost |
+| --- | ---: | ---: |
+| Document recall | 73.78% | 71.45% |
+| MAP | 59.95% | 61.98% |
+| Facts retrieved, of 819 locatable | 455 | 474 |
+| Questions with better / worse recall | — | 6 / 15 |
+
+The recall gain did not repeat. The boost concentrates the ten passages on fewer documents. That retrieved more required facts in total but lost references. It also raises P95 from about 3.4 to 4.9 seconds, so content-word search remains the default. No method from either round was run on the test split.
 
 ## Project handoff
 

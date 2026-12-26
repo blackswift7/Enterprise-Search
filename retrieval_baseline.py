@@ -11,11 +11,11 @@ from contextlib import closing
 from pathlib import Path
 from time import perf_counter
 
-from document_search import boost_by_document, companion_path, ranked_documents
 from evidence_search import QUERY_WORDS, focused_query
 from question_planner import plan_question
 from split_benchmark import load_split
 from vector_search import TOP_K, latency, lexical, open_db, quality, summarize
+from window_search import boost_by_document, companion_path, ranked_documents
 
 DEPTH = 200
 FIELDS = ("doc_id", "ordinal", "passage")
@@ -61,9 +61,9 @@ STRATEGIES = {
     "cap-2": ("full", 2),
     "cap-1": ("full", 1),
     "content-words-cap-3": ("focused", 3),
-    "documents": ("documents", None),
+    "windows": ("windows", None),
 }
-DEFAULT_STRATEGIES = [name for name in STRATEGIES if name != "documents"]
+DEFAULT_STRATEGIES = [name for name in STRATEGIES if name != "windows"]
 
 
 def ranked(db, query):
@@ -76,7 +76,7 @@ def search_pool(db, companion, form, question):
         return ranked(db, question)
     query = focused_query(question)
     hits = ranked(db, query)
-    return boost_by_document(hits, ranked_documents(companion, query)) if form == "documents" else hits
+    return boost_by_document(hits, ranked_documents(companion, query)) if form == "windows" else hits
 
 
 def diagnose(row, expected, hits, pool, gold_passages):
@@ -96,7 +96,7 @@ def diagnose(row, expected, hits, pool, gold_passages):
 
 def evaluate(db, rows, names, companion=None):
     collected = {name: dict(scores=[], hit=0, full=0, facts=0, ready=0, stages=Counter(), by_type={}) for name in names}
-    query_times = {"full": [], "focused": [], "documents": []}
+    query_times = {"full": [], "focused": [], "windows": []}
     locatable_total = fact_total = scored = unplanned = 0
     details = []
     for row in rows:
@@ -173,7 +173,7 @@ def main():
     parser.add_argument("database", type=Path)
     parser.add_argument("--split", choices=("regression", "development", "test"), default="development")
     parser.add_argument("--strategies", nargs="+", choices=STRATEGIES, default=DEFAULT_STRATEGIES,
-                        help="documents also needs the index built by document_search.py")
+                        help="windows also needs the index built by window_search.py")
     parser.add_argument("--details", type=Path, help="Write per-question results. Not allowed for test.")
     args = parser.parse_args()
     if args.split == "test" and args.details:
@@ -181,7 +181,7 @@ def main():
     rows = load_split(args.split)
     with closing(open_db(args.database)) as db:
         index_references(db, rows)
-        if "documents" in args.strategies:
+        if "windows" in args.strategies:
             with closing(open_db(companion_path(args.database))) as companion:
                 result = evaluate(db, rows, args.strategies, companion)
         else:
