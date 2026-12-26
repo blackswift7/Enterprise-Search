@@ -458,10 +458,22 @@ Static embeddings came from [potion-retrieval-32M](https://huggingface.co/minish
 
 The recall gain did not repeat. The boost concentrates the ten passages on fewer documents. That retrieved more required facts in total but lost references. It also raises P95 from about 3.4 to 4.9 seconds, so content-word search remains the default. No method from either round was run on the test split.
 
+## Development answer evaluation
+
+The [development answer runner](development_answers.py) starts with the frozen development split and applies the earlier retrieval diagnostic before running either reader. A question enters the cohort if it has an automatic plan, BM25 content-word search returns all labeled reference documents within ten passages, and those passages contain at least one locatable required fact and all facts the earlier matching heuristic could locate in the reference documents. This is a retrieval proxy, not a judgment that the answer is present. Questions outside the cohort are excluded rather than counted as abstentions.
+
+The answer stage receives only the question and the full index. It uses the demo settings, including the second reader, completeness checks, and targeted time evidence. Review all emitted answers by comparing every claim with its cited passage and the official answer facts. Count a correct, fully supported answer that includes all required facts as complete. Count a supported answer missing required facts as incomplete. Any unsupported or contradicted claim puts the answer in the unsupported category. Abstention requires a null answer and zero citations.
+
+```powershell
+uv run --python 3.13 --with fastembed==0.7.4 --with faiss-cpu==1.12.0 development_answers.py data/full-release.sqlite --output data/development-answer-review.jsonl
+```
+
 ## Project handoff
 
-The project is validating retrieval and cited-answer quality. A local API and browser demo are available. Deployment and concurrent end-to-end performance measurements are still pending. [The copy-ready Claude prompt](CLAUDE_HANDOFF.md) covers the current architecture, evaluation splits, remaining implementation, deployment checks, and portfolio deliverables.
+The project is validating retrieval and cited-answer quality. A local API and browser demo are available. Deployment and concurrent end-to-end performance measurements are still pending. [The copy-ready Claude prompt](CLAUDE_HANDOFF.md) describes the longer-term goals. The branch milestones below supersede its status and task order.
 
-## Next evaluation cycle
+## Next milestone: optional LLM answer mode
 
-Repeat on mixed sources with broader reference coverage and an untouched evaluation split. Include conflicting-evidence questions and expand factuality review beyond the single-span baseline. Measure end-to-end P95/P99 under concurrent traffic after deploying a demo.
+After the development baseline is reviewed, confirm the answer model, the evaluation model, and the maximum API spend with the project owner before implementation or paid calls. Keep the existing extractive mode. Feed the optional LLM only the question and retrieved passages as evidence. Require every claim to cite a retrieved passage and include an exact supporting quote. Validate the passage IDs and quote offsets in code. An exact match establishes provenance, so also check whether the quote supports the claim and whether all required facts are covered. If any required fact lacks support, return a null answer and zero citations. Benchmark answers and fact labels belong only in the evaluator.
+
+Compare both modes on the same development questions and retrieved evidence. Use the correctness and completeness scoring protocol in Section 5 of [EnterpriseRAG-Bench](https://arxiv.org/abs/2605.05253) before referencing the paper's numbers. It uses separate correctness and fact-coverage judgments. The paper's 68.8% is correctness for BM25 plus an LLM on the full benchmark. Development-only scores and manual complete-answer counts have different denominators. Do not run the test split without owner approval. After this milestone, measure cold, warm, and concurrent latency by stage, then finish the portfolio and interview materials.
