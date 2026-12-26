@@ -468,6 +468,26 @@ The answer stage receives only the question and the full index. It uses the demo
 uv run --python 3.13 --with fastembed==0.7.4 --with faiss-cpu==1.12.0 development_answers.py data/full-release.sqlite --output data/development-answer-review.jsonl
 ```
 
+The rebuilt full index matched the documented 511,958 documents and 2,833,906 passages. Of 126 development questions, 43 met the selection criteria. The other 83 were excluded before the answer run: 34 lacked a reference or automatic plan, 32 did not retrieve all reference documents, and 17 did not meet the passage-level fact proxy. The test split was not run.
+
+| Manual outcome | Evidence-retrieved development cohort |
+| --- | ---: |
+| Complete and correct | 3 / 43 |
+| Supported but incomplete | 3 / 43 |
+| Unsupported or incorrect | 4 / 43 |
+| Abstained with null answer and zero citations | 33 / 43 |
+
+All ten emitted answers were reviewed against the cited passages and the official answer facts. This manual audit uses a selected cohort and does not reproduce the benchmark paper's correctness score.
+
+| Questions | Outcome | Evidence review |
+| --- | --- | --- |
+| qst_0073, qst_0124, qst_0452 | Complete | Correct credit memo amount, target percentage range, and named asset owner, respectively. |
+| qst_0055, qst_0114, qst_0169 | Incomplete | Omitted immutable logging, the general patient-linkability criterion, and the Performance Engineer role, respectively. |
+| qst_0149 | Incorrect | Quoted a conflicting April 8 announcement instead of the required April 7 opening. |
+| qst_0274 | Unsupported | Quoted the latency target of a similar legaltech customer instead of the requested customer's target range. |
+| qst_0423 | Incorrect | Returned the superseded 18-month window instead of the 12-month initial export with its exception. |
+| qst_0465 | Unsupported | Quoted the proposed practice day instead of the signup deadline. |
+
 ## Project handoff
 
 The project is validating retrieval and cited-answer quality. A local API and browser demo are available. Deployment and concurrent end-to-end performance measurements are still pending. [The copy-ready Claude prompt](CLAUDE_HANDOFF.md) describes the longer-term goals. The branch milestones below supersede its status and task order.
