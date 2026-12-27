@@ -1,6 +1,10 @@
+**English** · [فارسی](README.fa.md)
+
 # Enterprise Search
 
 Enterprise Search answers questions over simulated internal company documents. It uses [EnterpriseRAG-Bench](https://huggingface.co/datasets/onyx-dot-app/EnterpriseRAG-Bench), which models the fictional company Redwood Inference. The answer command either returns an extract with a verified citation or abstains.
+
+For a short overview, read the [simple report](docs/report.md).
 
 ## Try the demo
 

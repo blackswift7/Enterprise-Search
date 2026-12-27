@@ -1,6 +1,6 @@
 # Prompt for Claude to continue Enterprise Search
 
-Continue my existing GitHub project at https://github.com/blackswift7/Enterprise-Search. I am a beginner. Explain progress, trade-offs, results, and decisions in simple Persian. Define technical terms when you introduce them. Keep all repository documentation, code comments, and experiment reports in English. Work in the existing repository. Inspect the current branch, remotes, README, and local changes before editing. Preserve my unrelated edits. Run the work and verification yourself when access permits, record verified changes in GitHub, and show me the relevant code or demo page. If you are blocked, state the specific dependency or access issue and complete the independent work you can do.
+Continue my existing GitHub project at https://github.com/blackswift7/Enterprise-Search. I am a beginner. Explain progress, trade-offs, results, and decisions in simple Persian. Define technical terms when you introduce them. Write code comments in English. Keep README.md and docs/report.md in English and update their Persian versions, README.fa.md and docs/report.fa.md, in the same change. Work in the existing repository. Inspect the current branch, remotes, README, and local changes before editing. Preserve my unrelated edits. Run the work and verification yourself when access permits, record verified changes in GitHub, and show me the relevant code or demo page. If you are blocked, state the specific dependency or access issue and complete the independent work you can do.
 
 ## Objective and current state
 
