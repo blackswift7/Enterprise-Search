@@ -5,7 +5,8 @@ import unittest
 from pathlib import Path
 
 ROOT = Path(__file__).parent
-PAIRS = [("README.md", "README.fa.md"), ("docs/report.md", "docs/report.fa.md")]
+PAIRS = [("README.md", "README.fa.md")]
+PAIRS += [(f"docs/{name}.md", f"docs/{name}.fa.md") for name in ("report", "retrieval", "answers")]
 CODE = re.compile(r"^```.*?^```$", re.S | re.M)
 LINK = re.compile(r"\]\((?!https?:|#)([^)#]+)\)")
 

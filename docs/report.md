@@ -70,4 +70,4 @@ The system answered 10 questions, and 3 answers were complete. **Search is accep
 
 ## Next step
 
-The most important work is improving the answer stage: first find out why 33 questions went unanswered, then change and compare one thing at a time. Full details are in the [README](../README.md).
+The most important work is improving the answer stage: first find out why 33 questions went unanswered, then change and compare one thing at a time. Full details are in the [search experiments](retrieval.md) and [answer experiments](answers.md).
