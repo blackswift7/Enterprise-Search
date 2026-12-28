@@ -86,4 +86,6 @@ uv run --python 3.13 --with fastembed==0.7.4 --with faiss-cpu==1.12.0 python -m 
 
 کد با [مجوز MIT](LICENSE) در دسترس است. بنچمارک و مدل‌ها آثار جداگانه‌ای با مجوزهای خودشان هستند.
 
+دمو شامل [Bootstrap](https://getbootstrap.com/) است که آن هم مجوز MIT دارد.
+
 </div>

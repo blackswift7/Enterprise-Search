@@ -1,5 +1,7 @@
 """Exercise the demo over real HTTP with a stand-in reader, so no model download is needed."""
+import gzip
 import json
+import re
 import sqlite3
 import tempfile
 import threading
@@ -49,7 +51,7 @@ class DemoServerTests(unittest.TestCase):
             db.commit()
 
     def request(self, method, path, body=None, *, reader=None, database=None,
-                content_type="application/json"):
+                content_type="application/json", accept="identity", raw=False):
         reader = reader or FakeReader()
         service = AnswerService(database or self.database, reader, reader)
         with ThreadingHTTPServer(("127.0.0.1", 0), make_handler(service)) as server:
@@ -57,9 +59,10 @@ class DemoServerTests(unittest.TestCase):
             thread.start()
             try:
                 with closing(HTTPConnection(*server.server_address, timeout=10)) as connection:
-                    connection.request(method, path, body, {"Content-Type": content_type})
+                    connection.request(method, path, body, {"Content-Type": content_type, "Accept-Encoding": accept})
                     response = connection.getresponse()
-                    return response.status, response.read().decode("utf-8")
+                    data = response.read()
+                    return response.status, data if raw else data.decode("utf-8")
             finally:
                 server.shutdown()
                 thread.join()
@@ -102,6 +105,18 @@ class DemoServerTests(unittest.TestCase):
         self.assertIn("Enterprise Search", page)
         self.assertEqual(json.loads(self.request("GET", "/api/status")[1])["documents"], 3)
         self.assertEqual(self.request("GET", "/../README.md")[0], 404)
+
+    def test_every_page_asset_is_served_locally(self):
+        assets = re.findall(r'(?:src|href)="([^"]+)"', self.request("GET", "/")[1])
+        self.assertIn("/bootstrap.min.css", assets)
+        for asset in assets:
+            with self.subTest(asset=asset):
+                self.assertEqual(self.request("GET", asset)[0], 200)
+
+    def test_assets_are_compressed_on_request(self):
+        plain = self.request("GET", "/app.css")[1]
+        packed = self.request("GET", "/app.css", accept="gzip", raw=True)[1]
+        self.assertEqual(gzip.decompress(packed).decode("utf-8"), plain)
 
 
 if __name__ == "__main__":

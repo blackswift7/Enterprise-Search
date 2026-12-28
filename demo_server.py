@@ -1,5 +1,6 @@
 """Serve a local web demo and JSON API over the cited-answer pipeline."""
 import argparse
+import gzip
 import json
 import subprocess
 import sys
@@ -14,7 +15,14 @@ from evidence_search import focused_query
 from vector_search import open_db, retrieve
 
 ROOT = Path(__file__).resolve().parent
-PAGE = ROOT / "demo" / "index.html"
+STATIC = {
+    "/": ("index.html", "text/html; charset=utf-8"),
+    "/icon.svg": ("icon.svg", "image/svg+xml"),
+    "/bootstrap.min.css": ("bootstrap.min.css", "text/css; charset=utf-8"),
+    "/app.css": ("app.css", "text/css; charset=utf-8"),
+    "/theme.js": ("theme.js", "text/javascript; charset=utf-8"),
+    "/app.js": ("app.js", "text/javascript; charset=utf-8"),
+}
 DEMO_DOCUMENTS = ROOT / "demo" / "documents.jsonl"
 DEMO_INDEX = ROOT / "data" / "demo.sqlite"
 MAX_QUESTION_CHARS = 500
@@ -64,10 +72,18 @@ def make_handler(service):
     class Handler(BaseHTTPRequestHandler):
         def send(self, status, body, content_type="application/json; charset=utf-8"):
             data = body if isinstance(body, bytes) else json.dumps(body).encode("utf-8")
+            # Bootstrap is about 230 kB, so compress whatever the browser accepts compressed.
+            compress = "gzip" in self.headers.get("Accept-Encoding", "")
+            if compress:
+                data = gzip.compress(data)
             self.send_response(status)
             self.send_header("Content-Type", content_type)
+            self.send_header("Vary", "Accept-Encoding")
+            if compress:
+                self.send_header("Content-Encoding", "gzip")
             self.send_header("Content-Length", str(len(data)))
             self.send_header("X-Content-Type-Options", "nosniff")
+            self.send_header("Content-Security-Policy", "default-src 'self'; img-src 'self' data:; object-src 'none'; base-uri 'none'")
             self.end_headers()
             self.wfile.write(data)
 
@@ -82,8 +98,9 @@ def make_handler(service):
                 self.send(503, {"error": "The search index or the reading model is unavailable."})
 
         def do_GET(self):
-            if self.path == "/":
-                self.send(200, PAGE.read_bytes(), "text/html; charset=utf-8")
+            if self.path in STATIC:
+                filename, content_type = STATIC[self.path]
+                self.send(200, (ROOT / "demo" / filename).read_bytes(), content_type)
             elif self.path == "/api/status":
                 self.respond(service.status)
             else:

@@ -74,4 +74,4 @@ The tests need no model download or benchmark data. GitHub runs them on every pu
 
 ## License
 
-The code is available under the [MIT License](LICENSE). The benchmark and the models are separate works with their own licenses.
+The code is available under the [MIT License](LICENSE). The benchmark and the models are separate works with their own licenses. The demo includes [Bootstrap](https://getbootstrap.com/), also under the MIT License.
