@@ -13,6 +13,7 @@ from v2_corpus import choose, development_questions, order, passage_count
 
 try:
     from qdrant_client import QdrantClient
+    import v2_compare
     import v2_index
 except ImportError:
     QdrantClient = None
@@ -97,6 +98,57 @@ class IndexTests(unittest.TestCase):
         self.assertTrue(same([(1, .9), (2, .9)], [(2, .9), (1, .9)]))
         self.assertFalse(same([(1, .9), (2, .5)], [(3, .9), (2, .5)]))
         self.assertFalse(same([(1, .9), (2, .5)], [(1, .9), (2, .4)]))
+
+
+
+@unittest.skipUnless(QdrantClient, "qdrant-client is not installed")
+class ComparisonTests(unittest.TestCase):
+    def test_sign_test_needs_six_changes_in_one_direction(self):
+        self.assertEqual(v2_compare.sign_test(0, 0), 1)
+        self.assertEqual(v2_compare.sign_test(5, 0), 0.0625)
+        self.assertEqual(v2_compare.sign_test(6, 0), 0.03125)
+        self.assertEqual(v2_compare.sign_test(2, 7), v2_compare.sign_test(7, 2))
+
+    def test_every_condition_is_required(self):
+        good = dict(better=8, worse=0, sign_test_p=0.01, recall_change=0.02, MAP_change=0.0)
+        self.assertTrue(v2_compare.verdict(good, 5000)["beats"])
+        for change in (dict(recall_change=0.019), dict(sign_test_p=0.05), dict(MAP_change=-0.001),
+                       dict(better=0, worse=8)):
+            self.assertFalse(v2_compare.verdict({**good, **change}, 5000)["beats"], change)
+        slow = v2_compare.verdict(good, 5001)
+        self.assertEqual((slow["beats"], slow["only_too_slow"]), (False, True))
+
+    def test_qdrant_gets_credit_only_when_both_are_beaten(self):
+        def state(beats):
+            return dict(beats=beats, only_too_slow=False, significantly_worse=False)
+        credited = [v2_compare.conclude(state(a), state(e))["qdrant"].startswith("Qdrant adds")
+                    for a in (True, False) for e in (True, False)]
+        self.assertEqual(credited, [True, False, False, False])
+
+    def test_reranked_methods_differ_only_in_their_first_search(self):
+        class Recorder(v2_compare.Searcher):
+            def __init__(self):
+                self.calls = []
+
+            def bm25(self, question, limit):
+                self.calls.append(("bm25", limit))
+                return list(range(1, limit + 1))
+
+            def semantic(self, question, limit):
+                self.calls.append(("semantic", limit))
+                return list(range(101, 101 + limit))
+
+            def rerank(self, question, ids):
+                self.calls.append(("rerank", len(ids)))
+                return ids[::-1]
+
+        expected = {"A": [("bm25", 10)], "B": [("semantic", 10)], "C": [("bm25", 40), ("semantic", 40)],
+                    "D": [("bm25", 40), ("semantic", 40), ("rerank", 20)],
+                    "E": [("bm25", 20), ("rerank", 20)]}
+        for method, calls in expected.items():
+            searcher = Recorder()
+            self.assertEqual(len(searcher.search(method, "q")), 10)
+            self.assertEqual(searcher.calls, calls)
 
 
 if __name__ == "__main__":
