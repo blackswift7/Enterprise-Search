@@ -115,9 +115,9 @@ def retrieve(db, index, model, question, mode, *, lexical_weight=0.5,
         candidate_count = max(CANDIDATES, limit)
         ids = fuse(lexical(db, question, candidate_count),
                    semantic(index, model, question, candidate_count), lexical_weight, limit)
-    fields = ("doc_id", "source_type", "title", "passage", "ordinal")
+    fields = ("rowid", "doc_id", "source_type", "title", "passage", "ordinal")
     hits = [dict(zip(fields, db.execute(
-        "SELECT doc_id, source_type, title, passage, ordinal FROM passages WHERE rowid=?",
+        "SELECT rowid, doc_id, source_type, title, passage, ordinal FROM passages WHERE rowid=?",
         (passage_id,)).fetchone())) for passage_id in ids]
     if reranker and hits:
         start = time.perf_counter()

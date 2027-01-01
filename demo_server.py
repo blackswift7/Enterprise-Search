@@ -28,6 +28,7 @@ DEMO_INDEX = ROOT / "data" / "demo.sqlite"
 MAX_QUESTION_CHARS = 500
 MAX_BODY_BYTES = 10_000
 CLOSEST_DOCUMENTS = 3
+LOCAL_HOSTS = frozenset(("127.0.0.1", "localhost"))
 
 
 class BadRequest(ValueError):
@@ -63,8 +64,8 @@ class AnswerService:
         with closing(open_db(self.database)) as db:
             result = answer_request(db, self.reader, question, MIN_MARGIN, verifier=self.verifier,
                                     completeness=True, time_evidence=True)
-            elapsed = (time.perf_counter() - start) * 1000
             closest = [] if result["citations"] else closest_documents(db, question)
+        elapsed = (time.perf_counter() - start) * 1000
         return {**result, "closest_documents": closest, "elapsed_ms": round(elapsed, 1)}
 
 
@@ -97,7 +98,18 @@ def make_handler(service):
                 print(f"Request failed: {type(error).__name__}", file=sys.stderr)
                 self.send(503, {"error": "The search index or the reading model is unavailable."})
 
+        def local_host(self):
+            """Refuse other host names, so a website cannot reach the index by pointing its name here."""
+            name = self.headers.get("Host", "").rsplit(":", 1)[0].lower()
+            if name in LOCAL_HOSTS:
+                return True
+            self.close_connection = True
+            self.send(403, {"error": "Open this page at 127.0.0.1 or localhost."})
+            return False
+
         def do_GET(self):
+            if not self.local_host():
+                return
             if self.path in STATIC:
                 filename, content_type = STATIC[self.path]
                 self.send(200, (ROOT / "demo" / filename).read_bytes(), content_type)
@@ -107,6 +119,8 @@ def make_handler(service):
                 self.send(404, {"error": "Not found."})
 
         def do_POST(self):
+            if not self.local_host():
+                return
             if self.path != "/api/ask":
                 return self.send(404, {"error": "Not found."})
             self.respond(lambda: service.ask(self.question()))

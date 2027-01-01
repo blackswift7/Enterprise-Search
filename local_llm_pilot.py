@@ -149,8 +149,8 @@ def extractive_runner():
     def answer(packet):
         with sqlite3.connect(":memory:") as db:
             db.execute("CREATE TABLE passages (doc_id, title, source_type, passage, ordinal)")
-            fields = ("doc_id", "title", "source_type", "passage", "ordinal")
-            db.executemany("INSERT INTO passages VALUES (?, ?, ?, ?, ?)",
+            fields = ("rowid", "doc_id", "title", "source_type", "passage", "ordinal")
+            db.executemany("INSERT INTO passages (rowid, doc_id, title, source_type, passage, ordinal) VALUES (?, ?, ?, ?, ?, ?)",
                            [tuple(hit[key] for key in fields) for hit in packet["passages"]])
 
             def retrieve_frozen(db, index, model, query, mode):

@@ -92,7 +92,7 @@ def cited_answer(hit, start, end):
         return None
     start += len(passage[start:end]) - len(passage[start:end].lstrip())
     end = start + len(quote)
-    citation = {key: hit[key] for key in ("doc_id", "title", "source_type", "ordinal")}
+    citation = {key: hit[key] for key in ("rowid", "doc_id", "title", "source_type", "ordinal")}
     citation.update(start=start, end=end, quote=quote, passage=passage)
     return {"status": "answered", "answer": quote, "citations": [citation]}
 
@@ -124,15 +124,16 @@ def verify_citation(db, result):
     if result["status"] != "answered" or len(result["citations"]) != 1:
         return False
     source = result["citations"][0]
-    row = db.execute(
-        """SELECT title, source_type, passage FROM passages WHERE doc_id=? AND ordinal=?""",
-        (source["doc_id"], source["ordinal"]),
-    ).fetchone()
-    if row != (source["title"], source["source_type"], source["passage"]):
+    # Only rowid is indexed. The stored document ID and passage number must still match.
+    fields = ("doc_id", "ordinal", "title", "source_type", "passage")
+    row = db.execute("SELECT doc_id, ordinal, title, source_type, passage FROM passages WHERE rowid=?",
+                     (source["rowid"],)).fetchone()
+    if row != tuple(source[field] for field in fields):
         return False
+    passage = source["passage"]
     start, end = source["start"], source["end"]
-    return bool(0 <= start < end <= len(row[2])
-                and row[2][start:end] == source["quote"] == result["answer"])
+    return bool(0 <= start < end <= len(passage)
+                and passage[start:end] == source["quote"] == result["answer"])
 
 
 def multipart_result(parts, citations):

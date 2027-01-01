@@ -5,11 +5,13 @@ import re
 import sqlite3
 import tempfile
 import threading
+import time
 import unittest
 from contextlib import closing
 from http.client import HTTPConnection
 from http.server import ThreadingHTTPServer
 from pathlib import Path
+from unittest.mock import patch
 
 from demo_server import MAX_QUESTION_CHARS, AnswerService, make_handler
 
@@ -51,15 +53,17 @@ class DemoServerTests(unittest.TestCase):
             db.commit()
 
     def request(self, method, path, body=None, *, reader=None, database=None,
-                content_type="application/json", accept="identity", raw=False):
+                content_type="application/json", accept="identity", raw=False, host=None):
         reader = reader or FakeReader()
         service = AnswerService(database or self.database, reader, reader)
         with ThreadingHTTPServer(("127.0.0.1", 0), make_handler(service)) as server:
-            thread = threading.Thread(target=server.serve_forever)
+            thread = threading.Thread(target=server.serve_forever, kwargs={"poll_interval": 0.01})
             thread.start()
             try:
                 with closing(HTTPConnection(*server.server_address, timeout=10)) as connection:
-                    connection.request(method, path, body, {"Content-Type": content_type, "Accept-Encoding": accept})
+                    connection.request(method, path, body, {
+                        "Content-Type": content_type, "Accept-Encoding": accept,
+                        "Host": host or f"127.0.0.1:{server.server_port}"})
                     response = connection.getresponse()
                     data = response.read()
                     return response.status, data if raw else data.decode("utf-8")
@@ -92,6 +96,21 @@ class DemoServerTests(unittest.TestCase):
         for body in ("not json", "[]", "x" * 20_000):
             self.assertEqual(self.request("POST", "/api/ask", body)[0], 400)
         self.assertEqual(self.request("POST", "/api/ask", "{}", content_type="text/plain")[0], 400)
+
+    def test_only_local_host_names_are_accepted(self):
+        for host, expected in (("localhost:8000", 200), ("LOCALHOST", 200), ("evil.example", 403),
+                               ("evil.example:8000", 403), ("127.0.0.1.evil.example", 403)):
+            with self.subTest(host=host):
+                self.assertEqual(self.ask("How long do contractor accounts last?", host=host)[0], expected)
+                self.assertEqual(self.request("GET", "/", host=host)[0], expected)
+
+    def test_elapsed_time_includes_the_search_for_closest_documents(self):
+        def slow(db, question):
+            time.sleep(0.05)
+            return []
+
+        with patch("demo_server.closest_documents", side_effect=slow):
+            self.assertGreaterEqual(self.ask("What is the parental leave policy?")[1]["elapsed_ms"], 50)
 
     def test_failures_are_reported_without_an_answer_or_internal_details(self):
         for options in ({"reader": BrokenReader()}, {"database": Path("missing.sqlite")}):

@@ -13,7 +13,7 @@ a an and are as at be been by can could did do does for from had has have how in
 of on or should than that the their there these this those to was were what when where
 which who why will with would you your according
 """.split())
-FIELDS = ("doc_id", "source_type", "title", "passage", "ordinal")
+FIELDS = ("rowid", "doc_id", "source_type", "title", "passage", "ordinal")
 
 
 def focused_query(question):
@@ -30,7 +30,7 @@ def expanded_evidence(db, question):
     # treating consecutive rowids as neighbors.
     def hit(rowid):
         row = db.execute(
-            "SELECT doc_id, source_type, title, passage, ordinal FROM passages WHERE rowid=?",
+            "SELECT rowid, doc_id, source_type, title, passage, ordinal FROM passages WHERE rowid=?",
             (rowid,),
         ).fetchone()
         return dict(zip(FIELDS, row)) if row else None

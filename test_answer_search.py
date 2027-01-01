@@ -11,6 +11,11 @@ from question_planner import plan_question
 from time_evidence import find_time_evidence, slot_matches, time_evidence_plan
 
 
+def insert(db, *hits):
+    db.executemany("""INSERT INTO passages (rowid, doc_id, source_type, title, passage, ordinal)
+                      VALUES (:rowid, :doc_id, :source_type, :title, :passage, :ordinal)""", hits)
+
+
 class FakeReader:
     def __init__(self, candidates):
         self.items = candidates
@@ -23,11 +28,11 @@ class CitationTests(unittest.TestCase):
     def setUp(self):
         self.db = sqlite3.connect(":memory:")
         self.addCleanup(self.db.close)
-        self.hit = dict(doc_id="policy", title="Access Policy", source_type="wiki",
+        self.hit = dict(rowid=1, doc_id="policy", title="Access Policy", source_type="wiki",
                         ordinal=1, passage="Contractor access expires after 30 days.")
         self.db.execute("""CREATE TABLE passages
             (doc_id TEXT, title TEXT, source_type TEXT, ordinal INTEGER, passage TEXT)""")
-        self.db.execute("INSERT INTO passages VALUES (?, ?, ?, ?, ?)", tuple(self.hit.values()))
+        insert(self.db, self.hit)
 
     def answer(self, candidates, question="How long does contractor access last?"):
         with patch("answer_search.retrieve", return_value=[self.hit]):
@@ -38,8 +43,10 @@ class CitationTests(unittest.TestCase):
         result = self.answer([(self.hit, 9.0, start, start + len("30 days"))])
         self.assertEqual(result["answer"], "30 days")
         self.assertTrue(verify_citation(self.db, result))
-        result["citations"][0]["doc_id"] = "invented-id"
-        self.assertFalse(verify_citation(self.db, result))
+        for field, value in (("rowid", 2), ("doc_id", "invented-id"), ("ordinal", 2), ("title", "Other")):
+            with self.subTest(field=field):
+                altered = {**result, "citations": [{**result["citations"][0], field: value}]}
+                self.assertFalse(verify_citation(self.db, altered))
 
     def test_altered_quote_does_not_verify(self):
         start = self.hit["passage"].index("30 days")
@@ -71,9 +78,9 @@ class CitationTests(unittest.TestCase):
         self.assertEqual(read.call_args.args[0], question)
 
     def test_multiple_parts_have_distinct_verified_citations(self):
-        second = dict(doc_id="handbook", title="Regression Handbook", source_type="wiki",
+        second = dict(rowid=2, doc_id="handbook", title="Regression Handbook", source_type="wiki",
                       ordinal=2, passage="High-variance tasks need 500 requests.")
-        self.db.execute("INSERT INTO passages VALUES (?, ?, ?, ?, ?)", tuple(second.values()))
+        insert(self.db, second)
         parts = ["How long does contractor access last?", "How many requests are required?"]
         reader = FakeReader([])
 
@@ -225,15 +232,14 @@ class AnswerVerificationTests(unittest.TestCase):
         self.assertEqual(list(verified_candidates(question, proposals, weak, 5)), [])
 
     def test_part_with_unconfirmed_answer_suppresses_preceding_parts(self):
-        first = dict(doc_id="a", source_type="wiki", title="Backup retry limit",
+        first = dict(rowid=1, doc_id="a", source_type="wiki", title="Backup retry limit",
                      passage="Backup retry limit: 3.", ordinal=1)
-        second = dict(doc_id="b", source_type="wiki", title="Backup retention limit",
+        second = dict(rowid=2, doc_id="b", source_type="wiki", title="Backup retention limit",
                       passage="Backup retention limit: 90 days.", ordinal=1)
         parts = ["What is the backup retry limit?", "What is the backup retention limit?"]
         with closing(sqlite3.connect(":memory:")) as db:
             db.execute("CREATE TABLE passages (doc_id, source_type, title, passage, ordinal)")
-            db.executemany("INSERT INTO passages VALUES (?, ?, ?, ?, ?)",
-                           [tuple(hit.values()) for hit in (first, second)])
+            insert(db, first, second)
             reader = FakeReader([])
             verifier = FakeReader([])
 
@@ -260,12 +266,12 @@ class CompletenessTests(unittest.TestCase):
             ("Cache entries now default to 30 seconds (was 60 seconds).", "30 seconds (was 60 seconds)"),
             ("Cache entries now default to 30 seconds (was ).", None),
         ):
-            hit = dict(doc_id="cache", title="Cache policy", source_type="wiki", passage=context, ordinal=1)
+            hit = dict(rowid=1, doc_id="cache", title="Cache policy", source_type="wiki", passage=context, ordinal=1)
             start = context.index("30 seconds")
             reader = FakeReader([(hit, 7.0, start, start + len("30 seconds"))])
             with closing(sqlite3.connect(":memory:")) as db:
                 db.execute("CREATE TABLE passages (doc_id, title, source_type, passage, ordinal)")
-                db.execute("INSERT INTO passages VALUES (?, ?, ?, ?, ?)", tuple(hit.values()))
+                insert(db, hit)
                 with patch("answer_search.retrieve", return_value=[hit]):
                     result = answer_request(db, reader, question, 5.0, completeness=True)
                 self.assertEqual(result["answer"], expected)
